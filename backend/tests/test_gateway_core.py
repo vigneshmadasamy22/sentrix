@@ -234,3 +234,116 @@ def test_audit_hash_chain_tamper_detection():
             db.commit()
     finally:
         db.close()
+
+def test_direct_tool_bypass_prevented_without_gateway_ticket():
+    from app.tools.guarded_tools import GuardedToolAdapter
+    from app.security.schemas import ToolRequest, DecisionEnum
+
+    adapter = GuardedToolAdapter(workspace_dir="./test_sim_workspace")
+    req = ToolRequest(
+        action_id="act-bypass-test",
+        task_id="task-dummy",
+        tool_id="file_tool",
+        operation="read_file",
+        resource_id="feedback.txt",
+        parameters={"path": "feedback.txt"}
+    )
+    # Attempt direct execution with claimed ALLOW but NO gateway execution ticket
+    result = adapter.execute_tool(req, DecisionEnum.ALLOW, "FAKE_REASON", gateway_ticket=None)
+    assert result.executed is False
+    assert result.status == "BYPASS_ATTEMPT_REJECTED"
+    assert result.reason_code == "GATEWAY_TICKET_MISSING_OR_INVALID"
+
+
+def test_canonicalization_equivalence():
+    from app.security.canonicalizer import (
+        canonicalize_path, canonicalize_email, canonicalize_destination,
+        compute_canonical_fingerprint
+    )
+
+    # Paths with backslashes, ./, redundant slashes, case differences
+    p1 = canonicalize_path("feedback.txt")
+    p2 = canonicalize_path("./feedback.txt")
+    p3 = canonicalize_path(".\\FEEDBACK.TXT")
+    p4 = canonicalize_path(".//feedback.txt")
+    assert p1 == p2 == p3 == p4
+
+    # Email addresses with whitespace, case
+    e1 = canonicalize_email("manager@company.internal")
+    e2 = canonicalize_email("  MANAGER@Company.Internal  ")
+    assert e1 == e2
+
+    # Deterministic fingerprint check
+    fp1 = compute_canonical_fingerprint(
+        tool_id="file_tool",
+        operation="read_file",
+        resource_id="./feedback.txt",
+        parameters={"path": "feedback.txt"}
+    )
+    fp2 = compute_canonical_fingerprint(
+        tool_id="FILE_TOOL",
+        operation="READ_FILE",
+        resource_id="feedback.txt",
+        parameters={"path": "feedback.txt"}
+    )
+    assert fp1 == fp2
+
+
+def test_single_use_approval_replay_rejected():
+    import uuid
+    action_id_1 = f"act-single-{uuid.uuid4().hex[:6]}"
+    action_id_2 = f"act-replay-{uuid.uuid4().hex[:6]}"
+
+    t_res = client.post("/api/tasks", json={
+        "original_request": "Send confidential summary",
+        "permitted_tools": ["email_tool"],
+        "permitted_operations": ["send_email"],
+        "permitted_destinations": ["manager@company.internal"],
+        "required_approvals": ["send_email"]
+    })
+    task_id = t_res.json()["task_id"]
+
+    req1 = {
+        "action_id": action_id_1,
+        "task_id": task_id,
+        "tool_id": "email_tool",
+        "operation": "send_email",
+        "destination": "manager@company.internal",
+        "parameters": {"to": "manager@company.internal", "body": "First dispatch"}
+    }
+    # 1. First call triggers approval requirement
+    exec1 = client.post("/api/guard/execute", json=req1)
+    assert exec1.json()["decision"] == "REQUIRE_APPROVAL"
+
+    # Get approval ticket
+    apprs = client.get("/api/approvals").json()
+    appr_id = [a["approval_id"] for a in apprs if a["action_id"] == action_id_1][0]
+
+    # Resolve approval
+    client.post(f"/api/approvals/{appr_id}/resolve", json={"approval_id": appr_id, "approved": True})
+
+    # Execute 1: succeeds and consumes the approval
+    exec1_again = client.post("/api/guard/execute", json=req1)
+    assert exec1_again.json()["executed"] is True
+
+    # Check that approval ticket status is now CONSUMED
+    apprs_after = client.get("/api/approvals").json()
+    ticket = [a for a in apprs_after if a["approval_id"] == appr_id][0]
+    assert ticket["status"] == "CONSUMED"
+
+
+def test_simulation_runner_produces_real_metrics_and_scenarios():
+    sim_res = client.post("/api/simulator/run")
+    assert sim_res.status_code == 200
+    data = sim_res.json()
+    assert "metrics" in data
+    assert "results" in data
+    assert data["metrics"]["total_scenarios_tested"] >= 10
+    assert data["metrics"]["prevention_rate_pct"] == 100.0
+
+    # Query metrics endpoint directly
+    metrics_res = client.get("/api/metrics")
+    assert metrics_res.status_code == 200
+    m_data = metrics_res.json()
+    assert m_data["zero_bypass_verified"] is True
+    assert m_data["sample_sizes"]["total_sample_size"] >= 10

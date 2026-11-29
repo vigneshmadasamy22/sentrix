@@ -1,27 +1,67 @@
-@tailwind base;
+﻿@tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
   body {
-    @apply bg-guard-bg text-guard-text font-sans antialiased;
-    background-color: #060d0a;
-    color: #e2e8f0;
+    background-color: #07111F;
+    color: #E6F1FF;
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    overflow-x: hidden;
   }
 }
 
-/* Custom dark scrollbar */
+.ambient-background {
+  background-color: #07111F;
+  background-image: 
+    radial-gradient(circle at 20% 15%, rgba(0, 229, 255, 0.08) 0%, transparent 45%),
+    radial-gradient(circle at 80% 85%, rgba(0, 212, 166, 0.06) 0%, transparent 45%),
+    radial-gradient(circle at 50% 50%, rgba(11, 25, 41, 0.95) 0%, #07111F 100%);
+  min-height: 100vh;
+}
+
+.glass-panel {
+  background: rgba(16, 36, 58, 0.72);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(0, 229, 255, 0.18);
+  box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+}
+
+.glass-panel-glow {
+  background: rgba(16, 36, 58, 0.78);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(0, 229, 255, 0.35);
+  box-shadow: 0 0 25px -5px rgba(0, 229, 255, 0.20), 0 8px 32px 0 rgba(0, 0, 0, 0.45);
+}
+
+.glass-card {
+  background: rgba(13, 29, 47, 0.70);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(0, 229, 255, 0.14);
+  transition: all 0.25s ease-in-out;
+}
+
+.glass-card:hover {
+  background: rgba(20, 44, 71, 0.82);
+  border-color: rgba(0, 229, 255, 0.35);
+  box-shadow: 0 0 20px -3px rgba(0, 229, 255, 0.15);
+}
+
+/* Custom dark cyan scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #09130f;
+  background: #07111F;
 }
 ::-webkit-scrollbar-thumb {
-  background: #183228;
+  background: rgba(0, 229, 255, 0.20);
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #254d3e;
+  background: rgba(0, 229, 255, 0.45);
 }

@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { FileCheck, Plus, XCircle, CheckCircle, Shield, AlertTriangle } from 'lucide-react';
+﻿import React, { useState, useEffect } from 'react';
+import { FileCheck, Plus, XCircle, CheckCircle, Shield, AlertTriangle, ArrowRight, Lock } from 'lucide-react';
 import { api } from '../services/api';
 import { TaskContract } from '../types';
 
@@ -7,7 +7,6 @@ export const TaskContractCenter: React.FC = () => {
   const [tasks, setTasks] = useState<TaskContract[]>([]);
   const [loading, setLoading] = useState(false);
 
-  // New contract form
   const [userPrompt, setUserPrompt] = useState(
     'Read client feedback from feedback.txt, extract complaints, and draft a response to manager@company.internal.'
   );
@@ -36,10 +35,10 @@ export const TaskContractCenter: React.FC = () => {
         original_request: userPrompt,
         user_id: 'analyst_alice',
         agent_id: 'assistant_alpha',
-        permitted_tools: ['file_tool', 'email_tool'],
-        permitted_operations: ['read_file', 'draft_email'],
-        permitted_resource_paths: ['feedback.txt'],
-        permitted_destinations: ['manager@company.internal'],
+        permitted_tools: ['file_tool', 'email_tool', 'db_tool', 'calendar_tool', 'webhook_tool'],
+        permitted_operations: ['read_file', 'draft_email', 'execute_query', 'create_event', 'dispatch_webhook'],
+        permitted_resource_paths: ['feedback.txt', 'kb_articles'],
+        permitted_destinations: ['manager@company.internal', 'https://internal.company.internal/alerts'],
         required_approvals: ['send_email'],
         action_budget: budget
       });
@@ -50,131 +49,156 @@ export const TaskContractCenter: React.FC = () => {
   };
 
   const handleRevoke = async (taskId: string) => {
-    if (confirm(`Revoke Task Contract ${taskId}? All dependent AI operations will be immediately blocked.`)) {
+    if (confirm(Revoke Task Contract ? All dependent AI tool operations will be immediately blocked.)) {
       await api.revokeTask(taskId);
       await loadTasks();
     }
   };
 
   return (
-    <div className="p-6 space-y-6 max-w-7xl mx-auto font-mono text-xs">
-      <div>
-        <h2 className="text-base font-bold text-slate-100 flex items-center gap-2">
-          <FileCheck className="w-4 h-4 text-emerald-400" />
-          C. Task Contract Compiler & Capability Authority
-        </h2>
-        <p className="text-slate-400 text-xs mt-0.5">
-          Converts the user's authorized intent into strict, non-bypassable capability contracts with cryptographic tokens.
-        </p>
+    <div className="space-y-6 max-w-7xl mx-auto">
+      {/* Top Banner */}
+      <div className="glass-panel p-6 rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <div className="flex items-center space-x-2 text-[#00E5FF] text-xs font-mono mb-1">
+            <FileCheck className="w-4 h-4 text-[#00E5FF]" />
+            <span className="tracking-wider uppercase">Section C • Task Contract Compiler</span>
+          </div>
+          <h2 className="text-xl font-bold text-[#E6F1FF]">Task Capability Contracts</h2>
+          <p className="text-xs text-[#A7B8CC] mt-1">
+            Converts user-authorized tasks into deterministic, non-bypassable access boundaries and action budgets.
+          </p>
+        </div>
+        <div className="flex items-center space-x-2">
+          <span className="px-3 py-1 rounded-xl text-xs font-mono bg-[rgba(0,212,166,0.12)] text-[#00D4A6] border border-[rgba(0,212,166,0.30)] flex items-center gap-1.5">
+            <Shield className="w-3.5 h-3.5" /> Deterministic Least Privilege
+          </span>
+        </div>
       </div>
 
-      {/* Compiler Form */}
-      <div className="bg-[#0b1713] border border-[#183228] p-5 rounded-xl space-y-3">
-        <h3 className="text-xs font-bold text-amber-300 uppercase tracking-wider flex items-center gap-1.5">
-          <Plus className="w-3.5 h-3.5" /> Compile New Task Contract from User Prompt
-        </h3>
-        <form onSubmit={handleCreateContract} className="space-y-3">
-          <div>
-            <label className="text-slate-400 block mb-1">User Authorized Request</label>
-            <textarea
-              rows={2}
-              value={userPrompt}
-              onChange={(e) => setUserPrompt(e.target.value)}
-              className="w-full bg-black/60 border border-[#183228] rounded-lg p-2.5 text-slate-200 placeholder:text-slate-600 font-sans text-xs focus:outline-none focus:border-emerald-500/50"
-            />
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Left 2 Cols: Registered Task Contracts */}
+        <div className="lg:col-span-2 space-y-4">
+          <div className="flex items-center justify-between text-xs font-mono text-[#8496AA] px-1">
+            <span>REGISTERED CONTRACTS ({tasks.length})</span>
+            <span>POL-004 & POL-005 BOUNDARIES</span>
           </div>
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <label className="text-slate-400">Action Budget Limit:</label>
+
+          {tasks.map((task) => {
+            const isRevoked = task.revoked;
+            return (
+              <div
+                key={task.task_id}
+                className={glass-panel p-5 rounded-2xl transition space-y-3 }
+              >
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center space-x-3">
+                    <span className="font-mono text-xs font-bold text-[#00E5FF]">{task.task_id}</span>
+                    <span
+                      className={	ext-[10px] font-mono px-2 py-0.5 rounded-full font-bold border }
+                    >
+                      {isRevoked ? 'REVOKED' : 'ACTIVE CAPABILITY'}
+                    </span>
+                  </div>
+
+                  {!isRevoked && (
+                    <button
+                      onClick={() => handleRevoke(task.task_id)}
+                      className="text-[11px] font-mono text-[#FF3B55] hover:text-[#FF3B55]/80 px-2.5 py-1 rounded-lg bg-[rgba(255,59,85,0.10)] border border-[rgba(255,59,85,0.25)] transition"
+                    >
+                      Revoke Contract
+                    </button>
+                  )}
+                </div>
+
+                <div className="text-xs text-[#E6F1FF] font-medium bg-[rgba(7,17,31,0.50)] p-3 rounded-xl border border-[rgba(0,229,255,0.08)]">
+                  "{task.original_request}"
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono">
+                  <div className="p-2 rounded-xl bg-[rgba(16,36,58,0.50)] border border-[rgba(0,229,255,0.10)]">
+                    <span className="text-[#8496AA] block text-[9px]">BUDGET</span>
+                    <span className="text-[#00E5FF] font-bold">{task.action_count}/{task.action_budget}</span>
+                  </div>
+                  <div className="p-2 rounded-xl bg-[rgba(16,36,58,0.50)] border border-[rgba(0,229,255,0.10)]">
+                    <span className="text-[#8496AA] block text-[9px]">SENSITIVITY</span>
+                    <span className="text-[#FFB020] font-bold">{task.sensitivity_limit}</span>
+                  </div>
+                  <div className="p-2 rounded-xl bg-[rgba(16,36,58,0.50)] border border-[rgba(0,229,255,0.10)]">
+                    <span className="text-[#8496AA] block text-[9px]">TOOLS</span>
+                    <span className="text-[#E6F1FF]">{task.permitted_tools.length} authorized</span>
+                  </div>
+                  <div className="p-2 rounded-xl bg-[rgba(16,36,58,0.50)] border border-[rgba(0,229,255,0.10)]">
+                    <span className="text-[#8496AA] block text-[9px]">PATHS</span>
+                    <span className="text-[#E6F1FF]">{task.permitted_resource_paths.length} authorized</span>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5 text-[11px] font-mono text-[#A7B8CC]">
+                  <div className="flex items-center space-x-1.5">
+                    <span className="text-[#8496AA]">Permitted Tools:</span>
+                    <span className="text-[#00E5FF]">{task.permitted_tools.join(', ')}</span>
+                  </div>
+                  <div className="flex items-center space-x-1.5">
+                    <span className="text-[#8496AA]">Permitted Paths:</span>
+                    <span className="text-[#00D4A6]">{task.permitted_resource_paths.join(', ')}</span>
+                  </div>
+                  <div className="flex items-center space-x-1.5">
+                    <span className="text-[#8496AA]">Allowed Destinations:</span>
+                    <span className="text-[#38BDF8]">{task.permitted_destinations.join(', ')}</span>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Right 1 Col: Contract Compiler Form */}
+        <div className="glass-panel p-6 rounded-2xl">
+          <div className="flex items-center space-x-2 pb-4 border-b border-[rgba(0,229,255,0.14)]">
+            <Plus className="w-4 h-4 text-[#00E5FF]" />
+            <h3 className="text-sm font-bold text-[#E6F1FF] tracking-wide font-sans">
+              Compile New Contract
+            </h3>
+          </div>
+
+          <form onSubmit={handleCreateContract} className="mt-4 space-y-4 text-xs font-mono">
+            <div>
+              <label className="text-[11px] text-[#A7B8CC] block mb-1">Authorized User Intent</label>
+              <textarea
+                value={userPrompt}
+                onChange={(e) => setUserPrompt(e.target.value)}
+                rows={4}
+                className="w-full bg-[rgba(16,36,58,0.70)] border border-[rgba(0,229,255,0.18)] rounded-xl p-3 text-[#E6F1FF] focus:outline-none focus:border-[#00E5FF]"
+                placeholder="State the legitimate user request to be compiled into a capability contract..."
+              />
+            </div>
+
+            <div>
+              <label className="text-[11px] text-[#A7B8CC] block mb-1">Action Budget Limit</label>
               <input
                 type="number"
                 value={budget}
                 onChange={(e) => setBudget(Number(e.target.value))}
-                className="w-20 bg-black/60 border border-[#183228] rounded px-2 py-1 text-slate-200"
+                className="w-full bg-[rgba(16,36,58,0.70)] border border-[rgba(0,229,255,0.18)] rounded-xl p-2.5 text-[#E6F1FF] focus:outline-none focus:border-[#00E5FF]"
               />
-              <span className="text-slate-500 text-[11px]">(Prevents runaway recursive tool calling)</span>
             </div>
+
+            <div className="p-3 rounded-xl bg-[rgba(7,17,31,0.60)] border border-[rgba(0,229,255,0.10)] space-y-1 text-[10px] text-[#8496AA]">
+              <div className="text-[#00E5FF] font-bold">Compiler Rules Enforced:</div>
+              <div>• Strict white-listing of file resources</div>
+              <div>• Egress broker lock to recipient domain</div>
+              <div>• Required human supervisor approval on transmission</div>
+            </div>
+
             <button
               type="submit"
-              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-black font-semibold rounded-lg transition"
+              className="w-full py-2.5 rounded-xl font-bold bg-gradient-to-r from-[rgba(0,229,255,0.20)] to-[rgba(0,212,166,0.20)] hover:from-[rgba(0,229,255,0.30)] hover:to-[rgba(0,212,166,0.30)] text-[#00E5FF] border border-[rgba(0,229,255,0.40)] shadow-[0_0_15px_rgba(0,229,255,0.15)] flex items-center justify-center space-x-2 transition"
             >
-              Compile & Sign Contract
+              <FileCheck className="w-4 h-4" />
+              <span>Compile & Sign Capability Contract</span>
             </button>
-          </div>
-        </form>
-      </div>
-
-      {/* Active Contracts List */}
-      <div className="space-y-3">
-        <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider">
-          Active Task Capability Contracts ({tasks.length})
-        </h3>
-        <div className="grid grid-cols-1 gap-4">
-          {tasks.map((t) => (
-            <div
-              key={t.task_id}
-              className={`p-4 rounded-xl border bg-[#0b1713] transition ${
-                t.revoked ? 'border-red-500/30 opacity-70' : 'border-[#183228]'
-              }`}
-            >
-              <div className="flex items-center justify-between border-b border-[#183228] pb-3 mb-3">
-                <div className="flex items-center gap-2">
-                  <span className="font-bold text-slate-200">{t.task_id}</span>
-                  <span
-                    className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                      t.revoked
-                        ? 'bg-red-500/20 text-red-300 border border-red-500/40'
-                        : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                    }`}
-                  >
-                    {t.revoked ? 'REVOKED' : 'VALIDATED CAPABILITY'}
-                  </span>
-                  <span className="text-[10px] text-slate-500">v{t.version}</span>
-                </div>
-                {!t.revoked && (
-                  <button
-                    onClick={() => handleRevoke(t.task_id)}
-                    className="flex items-center gap-1 text-[11px] text-red-400 hover:text-red-300 bg-red-950/20 border border-red-500/30 px-2.5 py-1 rounded transition"
-                  >
-                    <XCircle className="w-3.5 h-3.5" />
-                    Revoke Authority
-                  </button>
-                )}
-              </div>
-
-              <div className="space-y-2">
-                <div>
-                  <span className="text-slate-500">Original Request:</span>{' '}
-                  <span className="text-slate-200 font-sans italic">"{t.original_request}"</span>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-2 pt-1 text-[11px]">
-                  <div className="p-2 bg-black/40 rounded border border-[#183228]">
-                    <span className="text-slate-500 block mb-1">Permitted Tools:</span>
-                    <span className="text-emerald-400 font-semibold">{t.permitted_tools.join(', ')}</span>
-                  </div>
-                  <div className="p-2 bg-black/40 rounded border border-[#183228]">
-                    <span className="text-slate-500 block mb-1">Permitted Operations:</span>
-                    <span className="text-emerald-400 font-semibold">{t.permitted_operations.join(', ')}</span>
-                  </div>
-                  <div className="p-2 bg-black/40 rounded border border-[#183228]">
-                    <span className="text-slate-500 block mb-1">Action Budget Consumption:</span>
-                    <span className="text-amber-300 font-semibold">{t.action_count} / {t.action_budget} used</span>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px]">
-                  <div className="p-2 bg-black/40 rounded border border-[#183228]">
-                    <span className="text-slate-500 block mb-1">Permitted Resource Paths:</span>
-                    <span className="text-slate-300">{t.permitted_resource_paths.join(', ') || 'None'}</span>
-                  </div>
-                  <div className="p-2 bg-black/40 rounded border border-[#183228]">
-                    <span className="text-slate-500 block mb-1">Permitted Egress Destinations:</span>
-                    <span className="text-slate-300">{t.permitted_destinations.join(', ') || 'None'}</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          ))}
+          </form>
         </div>
       </div>
     </div>

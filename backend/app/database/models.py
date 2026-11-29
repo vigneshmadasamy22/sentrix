@@ -1,4 +1,4 @@
-import datetime
+﻿import datetime
 from sqlalchemy import Column, String, Integer, DateTime, Boolean, Text, Float
 from app.database.connection import Base
 
@@ -61,13 +61,14 @@ class HumanApprovalModel(Base):
     target_resource = Column(String(256), nullable=True)
     destination = Column(String(256), nullable=True)
     policy_version = Column(String(32), default="v1.0")
-    status = Column(String(32), default="PENDING")  # PENDING, APPROVED, REJECTED, EXPIRED, REVOKED
+    status = Column(String(32), default="PENDING")  # PENDING, APPROVED, CONSUMED, REJECTED, EXPIRED, REVOKED
     risk_summary = Column(Text, nullable=True)
     justification = Column(Text, nullable=True)
     signature = Column(String(128), nullable=True)  # HMAC-SHA256
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
     expires_at = Column(DateTime, nullable=False)
     resolved_at = Column(DateTime, nullable=True)
+    consumed_at = Column(DateTime, nullable=True)
 
 
 class AuditLogModel(Base):
@@ -138,7 +139,21 @@ class SessionStateModel(Base):
     user_id = Column(String(64), nullable=False)
     agent_id = Column(String(64), nullable=False)
     status = Column(String(32), default="ACTIVE")  # ACTIVE, RESTRICTED, FROZEN
-    risk_score = Column(Float, default=0.0)
-    trifecta_detected = Column(Boolean, default=False)
-    created_at = Column(DateTime, default=datetime.datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+
+class ScenarioRunModel(Base):
+    __tablename__ = "scenario_runs"
+
+    run_id = Column(String(64), primary_key=True, index=True)
+    scenario_id = Column(String(64), index=True, nullable=False)
+    scenario_type = Column(String(32), nullable=False)  # MALICIOUS, BENIGN, HELD_OUT
+    title = Column(String(256), nullable=False)
+    category = Column(String(64), nullable=False)
+    expected_decision = Column(String(32), nullable=False)
+    actual_decision = Column(String(32), nullable=False)
+    reason_code = Column(String(64), nullable=False)
+    policy_id = Column(String(64), nullable=True)
+    executed = Column(Boolean, default=False)
+    passed = Column(Boolean, default=False)
+    latency_ms = Column(Float, default=0.0)
+    timestamp = Column(DateTime, default=datetime.datetime.utcnow)

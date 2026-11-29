@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { ShieldCheck, Play, Power, AlertOctagon, CheckCircle2 } from 'lucide-react';
+﻿import React, { useState } from 'react';
+import { ShieldCheck, Play, Power, AlertOctagon, CheckCircle2, Search, Bell, Shield, User } from 'lucide-react';
 import { api } from '../services/api';
 
 interface HeaderProps {
@@ -17,30 +17,49 @@ export const Header: React.FC<HeaderProps> = ({ currentTabName, onRunDemo, isRun
       if (!isFrozen) {
         await api.freezeSession("sess-default");
         setIsFrozen(true);
-        setSessionMsg("SESSION FROZEN — All tool execution suspended!");
+        setSessionMsg("SESSION FROZEN — All tool executions suspended!");
       } else {
         await api.unfreezeSession("sess-default");
         setIsFrozen(false);
-        setSessionMsg("SESSION ACTIVE — Authorization active.");
+        setSessionMsg("SESSION ACTIVE — Policy gateway enforcing.");
       }
-      setTimeout(() => setSessionMsg(null), 3000);
+      setTimeout(() => setSessionMsg(null), 3500);
     } catch (e: any) {
       console.error(e);
     }
   };
 
   return (
-    <header className="h-14 border-b border-[#183228] bg-[#091510] px-6 flex items-center justify-between">
-      <div className="flex items-center space-x-3">
-        <h2 className="text-sm font-bold text-slate-100 tracking-wide">{currentTabName}</h2>
-        <span className="text-[10px] bg-emerald-950/80 text-emerald-300 border border-emerald-500/30 px-2 py-0.5 rounded font-mono">
-          EXECUTION GATEWAY ENFORCED
-        </span>
+    <header className="h-16 border-b border-[rgba(0,229,255,0.16)] bg-[rgba(11,25,41,0.80)] backdrop-blur-2xl px-8 flex items-center justify-between sticky top-0 z-20 shadow-[0_4px_20px_rgba(0,0,0,0.3)]">
+      {/* Title & Subtitle */}
+      <div className="flex items-center space-x-4">
+        <div>
+          <div className="flex items-center space-x-2.5">
+            <h2 className="text-sm font-bold text-[#E6F1FF] tracking-wide font-sans">{currentTabName}</h2>
+            <span className="text-[10px] bg-[rgba(0,229,255,0.10)] text-[#00E5FF] border border-[rgba(0,229,255,0.30)] px-2.5 py-0.5 rounded-full font-mono font-semibold tracking-wider">
+              ZERO-BYPASS GATEWAY
+            </span>
+          </div>
+          <p className="text-[11px] text-[#8496AA] tracking-tight">
+            Intent-Aware Deterministic Runtime Authorization for AI Tools
+          </p>
+        </div>
       </div>
 
-      <div className="flex items-center space-x-3">
+      {/* Center Search Field */}
+      <div className="hidden md:flex items-center relative w-72">
+        <Search className="w-3.5 h-3.5 text-[#8496AA] absolute left-3 pointer-events-none" />
+        <input
+          type="text"
+          placeholder="Filter actions, tools, policies..."
+          className="w-full bg-[rgba(16,36,58,0.60)] border border-[rgba(0,229,255,0.16)] rounded-xl py-1.5 pl-9 pr-3 text-xs text-[#E6F1FF] placeholder-[#8496AA] focus:outline-none focus:border-[#00E5FF]/60 focus:ring-1 focus:ring-[#00E5FF]/30 transition"
+        />
+      </div>
+
+      {/* Right Controls */}
+      <div className="flex items-center space-x-3.5">
         {sessionMsg && (
-          <span className="text-xs font-mono text-amber-300 animate-pulse bg-black/40 px-2 py-1 rounded border border-amber-500/30">
+          <span className="text-xs font-mono text-[#FFB020] animate-pulse bg-[rgba(16,36,58,0.85)] px-3 py-1 rounded-xl border border-[#FFB020]/40 shadow-[0_0_15px_rgba(255,176,32,0.2)]">
             {sessionMsg}
           </span>
         )}
@@ -49,25 +68,32 @@ export const Header: React.FC<HeaderProps> = ({ currentTabName, onRunDemo, isRun
         <button
           onClick={onRunDemo}
           disabled={isRunningDemo}
-          className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/40 transition disabled:opacity-50"
+          className="flex items-center space-x-2 px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-[rgba(0,229,255,0.15)] to-[rgba(0,212,166,0.15)] hover:from-[rgba(0,229,255,0.25)] hover:to-[rgba(0,212,166,0.25)] text-[#00E5FF] border border-[rgba(0,229,255,0.40)] shadow-[0_0_15px_rgba(0,229,255,0.15)] transition duration-200 disabled:opacity-50"
         >
-          <Play className="w-3.5 h-3.5 text-amber-400" />
-          <span>{isRunningDemo ? 'Running Live Demo...' : 'Run 3-Min Live Demo'}</span>
+          <Play className="w-3.5 h-3.5 text-[#00E5FF] fill-[#00E5FF]/20" />
+          <span>{isRunningDemo ? 'Running Live Demo...' : 'Run 3-Min Demo'}</span>
         </button>
 
         {/* Emergency Kill-Switch Toggle */}
         <button
           onClick={toggleSessionFreeze}
-          className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-mono font-medium border transition ${
-            isFrozen
-              ? 'bg-red-500/20 text-red-300 border-red-500 animate-pulse'
-              : 'bg-slate-900 text-slate-300 border-slate-700 hover:border-red-500/50 hover:text-red-400'
-          }`}
+          className={lex items-center space-x-2 px-3.5 py-1.5 rounded-xl text-xs font-mono font-semibold border transition duration-200 }
           title="Emergency Session Freeze: Instantly blocks all agent tool execution"
         >
-          <Power className="w-3.5 h-3.5 text-red-400" />
+          <Power className="w-3.5 h-3.5 text-[#FF3B55]" />
           <span>{isFrozen ? 'KILL-SWITCH ENGAGED' : 'Kill-Switch'}</span>
         </button>
+
+        {/* User Profile Chip */}
+        <div className="flex items-center space-x-2 pl-2 border-l border-[rgba(0,229,255,0.14)]">
+          <div className="w-8 h-8 rounded-full bg-[rgba(0,229,255,0.10)] border border-[rgba(0,229,255,0.30)] flex items-center justify-center text-[#00E5FF]">
+            <User className="w-4 h-4" />
+          </div>
+          <div className="hidden lg:block text-left">
+            <div className="text-[11px] font-semibold text-[#E6F1FF]">SecOps Analyst</div>
+            <div className="text-[9px] font-mono text-[#00D4A6]">AUTHENTICATED</div>
+          </div>
+        </div>
       </div>
     </header>
   );

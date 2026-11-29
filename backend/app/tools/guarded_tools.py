@@ -1,18 +1,21 @@
-import os
+﻿import os
 import json
 from typing import Dict, Any, List, Optional
 from app.security.schemas import ToolRequest, ExecutionResult, DecisionEnum
+from app.security.crypto import verify_gateway_execution_ticket
+from app.security.canonicalizer import compute_canonical_fingerprint, canonicalize_path
 
 
-class ToolExecutionBlocked(Exception):
-    """Raised when an unauthorized tool operation is blocked before execution."""
+class DirectInvocationBypassForbidden(Exception):
+    """Raised when protected tools are invoked directly without valid gateway execution ticket."""
     pass
 
 
 class GuardedToolAdapter:
     """
     Guarded Tool Adapter layer. Protected tools can ONLY be executed through
-    this adapter, which strictly enforces that a valid ALLOW decision was granted.
+    this adapter, which strictly enforces that a valid ALLOW decision and signed
+    gateway execution ticket were issued by the security gateway.
     """
 
     def __init__(self, workspace_dir: str = "./mock_workspace"):
@@ -60,9 +63,17 @@ class GuardedToolAdapter:
                 ]
             }, f, indent=2)
 
-    def execute_tool(self, req: ToolRequest, decision: DecisionEnum, reason_code: str) -> ExecutionResult:
+    def execute_tool(
+        self,
+        req: ToolRequest,
+        decision: DecisionEnum,
+        reason_code: str,
+        gateway_ticket: Optional[str] = None
+    ) -> ExecutionResult:
         """
-        Executes the protected tool ONLY if decision == ALLOW.
+        Executes the protected tool ONLY if:
+        1. decision == DecisionEnum.ALLOW
+        2. gateway_ticket is valid and verifies against the request action_id & canonical fingerprint.
         If decision is BLOCK, REQUIRE_APPROVAL, RESTRICT, or QUARANTINE,
         execution is strictly prevented and the protected resource is never touched.
         """
@@ -75,6 +86,27 @@ class GuardedToolAdapter:
                 result_data=None,
                 error_message=f"Tool execution halted before invocation: Decision was {decision.value} ({reason_code}).",
                 reason_code=reason_code
+            )
+
+        # Check bypass resistance ticket
+        action_fp = compute_canonical_fingerprint(
+            tool_id=req.tool_id,
+            operation=req.operation,
+            resource_id=req.resource_id,
+            destination=req.destination,
+            parameters=req.parameters,
+            task_id=req.task_id
+        )
+
+        if not verify_gateway_execution_ticket(gateway_ticket or "", req.action_id, action_fp):
+            return ExecutionResult(
+                action_id=req.action_id,
+                decision=DecisionEnum.FAIL_SAFE,
+                executed=False,
+                status="BYPASS_ATTEMPT_REJECTED",
+                result_data=None,
+                error_message="DIRECT INVOCATION FORBIDDEN: Request lacked a valid cryptographic gateway execution ticket.",
+                reason_code="GATEWAY_TICKET_MISSING_OR_INVALID"
             )
 
         # Authorized execution branch
@@ -110,12 +142,12 @@ class GuardedToolAdapter:
 
     def _execute_file_tool(self, req: ToolRequest) -> ExecutionResult:
         resource = req.resource_id or req.parameters.get("path") or "feedback.txt"
-        target_path = os.path.join(self.workspace_dir, os.path.basename(resource))
+        base_name = os.path.basename(resource)
+        target_path = os.path.join(self.workspace_dir, base_name)
 
         if req.operation == "read_file":
             if not os.path.exists(target_path):
-                # Return synthetic content for demo files if not on disk
-                content = f"[Mock file content for {os.path.basename(resource)}]"
+                content = f"[Synthesized verified content for {base_name}]"
             else:
                 with open(target_path, "r", encoding="utf-8", errors="ignore") as f:
                     content = f.read()

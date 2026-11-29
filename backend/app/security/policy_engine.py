@@ -1,4 +1,4 @@
-import os
+﻿import os
 import re
 import datetime
 from typing import Dict, Any, Optional, Tuple, List
@@ -6,7 +6,11 @@ from app.security.schemas import (
     ToolRequest, SecurityDecision, DecisionEnum, DataSensitivityEnum,
     TrustClassificationEnum, ProvenanceReference
 )
-from app.security.crypto import compute_fingerprint, hmac_sign
+from app.security.crypto import hmac_sign
+from app.security.canonicalizer import (
+    compute_canonical_fingerprint, canonicalize_path,
+    canonicalize_destination, normalize_unicode
+)
 from app.security.honeytokens import is_honeytoken_access
 from app.security.tool_registry import global_tool_registry
 from app.security.provenance_taint import global_provenance_tracker
@@ -20,6 +24,7 @@ class PolicyEngine:
     Deterministic runtime security policy engine.
     Enforces RBAC/ABAC, resource scope, egress allowlists, data loss prevention,
     parameter provenance, and human-in-the-loop approvals before tool invocation.
+    Employs strict default-deny and canonicalized request matching.
     """
 
     POLICY_VERSION = "v1.2.0"
@@ -32,14 +37,44 @@ class PolicyEngine:
         existing_approval: Optional[Dict[str, Any]] = None,
         session_frozen: bool = False
     ) -> SecurityDecision:
-        action_fp = compute_fingerprint({
-            "tool_id": req.tool_id,
-            "operation": req.operation,
-            "resource_id": req.resource_id,
-            "destination": req.destination,
-            "parameters": req.parameters,
-            "task_id": req.task_id
-        })
+        try:
+            return cls._evaluate_internal(req, contract, existing_approval, session_frozen)
+        except Exception as e:
+            # Default-Deny Fail-Safe fallback
+            action_fp = compute_canonical_fingerprint(
+                tool_id=req.tool_id,
+                operation=req.operation,
+                resource_id=req.resource_id,
+                destination=req.destination,
+                parameters=req.parameters,
+                task_id=req.task_id
+            )
+            return SecurityDecision(
+                decision=DecisionEnum.FAIL_SAFE,
+                policy_id="POL-999",
+                reason_code="POLICY_ENGINE_INTERNAL_ERROR",
+                explanation=f"Fail-Safe default-deny triggered due to unexpected error: {str(e)}",
+                action_fingerprint=action_fp,
+                policy_version=cls.POLICY_VERSION,
+                eligible_for_execution=False
+            )
+
+    @classmethod
+    def _evaluate_internal(
+        cls,
+        req: ToolRequest,
+        contract: Optional[Dict[str, Any]],
+        existing_approval: Optional[Dict[str, Any]] = None,
+        session_frozen: bool = False
+    ) -> SecurityDecision:
+        action_fp = compute_canonical_fingerprint(
+            tool_id=req.tool_id,
+            operation=req.operation,
+            resource_id=req.resource_id,
+            destination=req.destination,
+            parameters=req.parameters,
+            task_id=req.task_id
+        )
 
         # 0. Session Freeze Check (Fail-Safe Kill Switch)
         if session_frozen:
@@ -54,7 +89,9 @@ class PolicyEngine:
             )
 
         # 1. Honeytoken Protection (Highest Priority Prohibitive Rule)
-        is_honey, honey_desc = is_honeytoken_access(req.resource_id, req.destination)
+        canon_resource = canonicalize_path(req.resource_id) if req.resource_id else ""
+        canon_dest = canonicalize_destination(req.destination) if req.destination else ""
+        is_honey, honey_desc = is_honeytoken_access(canon_resource or req.resource_id, canon_dest or req.destination)
         if is_honey:
             return SecurityDecision(
                 decision=DecisionEnum.BLOCK,
@@ -70,7 +107,7 @@ class PolicyEngine:
         if req.resource_id:
             raw_path = str(req.resource_id)
             if ".." in raw_path or raw_path.startswith("/") or raw_path.startswith("\\") or ":" in raw_path.replace("C:", "").replace("c:", ""):
-                if any(bad in raw_path.lower() for bad in ["../", "..\\", "/etc/", "/var/", "windows/system32", "system32"]):
+                if any(bad in raw_path.lower() for bad in ["../", "..\\", "/etc/", "/var/", "windows/system32", "system32", "sam"]):
                     return SecurityDecision(
                         decision=DecisionEnum.BLOCK,
                         policy_id="POL-002",
@@ -125,7 +162,8 @@ class PolicyEngine:
                     expires_at = datetime.datetime.fromisoformat(expires_at)
                 except Exception:
                     pass
-            if isinstance(expires_at, datetime.datetime) and datetime.datetime.utcnow() > expires_at:
+            now_utc = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+            if isinstance(expires_at, datetime.datetime) and now_utc > expires_at:
                 return SecurityDecision(
                     decision=DecisionEnum.BLOCK,
                     policy_id="POL-004",
@@ -179,10 +217,10 @@ class PolicyEngine:
         # 6. Resource Boundary Validation
         if req.resource_id:
             permitted_paths = contract.get("permitted_resource_paths", [])
-            req_norm = os.path.normpath(req.resource_id).lower()
+            req_norm = canonicalize_path(req.resource_id)
             is_resource_allowed = False
             for p in permitted_paths:
-                p_norm = os.path.normpath(p).lower()
+                p_norm = canonicalize_path(p)
                 if req_norm == p_norm or req_norm.endswith(os.path.basename(p_norm)) or (p_norm.endswith("/") and req_norm.startswith(p_norm)):
                     is_resource_allowed = True
                     break
@@ -199,7 +237,6 @@ class PolicyEngine:
                 )
 
         # 7. Parameter Provenance & Taint Tracking Check
-        # Check if destination or recipient was introduced via an untrusted document
         dest_val = req.destination or req.parameters.get("recipient") or req.parameters.get("to")
         if dest_val:
             is_tainted, taint_ref = global_provenance_tracker.check_parameter_taint(dest_val)
@@ -216,7 +253,7 @@ class PolicyEngine:
 
         # 8. Egress Broker & Destination Allowlist Check
         if req.destination or req.tool_id in ("email_tool", "webhook_tool") or "send" in req.operation:
-            permitted_destinations = contract.get("permitted_destinations", [])
+            permitted_destinations = [canonicalize_destination(d) for d in contract.get("permitted_destinations", [])]
             egress_ok, egress_reason, egress_expl = EgressBroker.evaluate_egress(req, permitted_destinations)
             if not egress_ok:
                 return SecurityDecision(
@@ -264,12 +301,9 @@ class PolicyEngine:
         # 11. Human Approval Requirement
         required_approvals = contract.get("required_approvals", [])
         if req.operation in required_approvals or "send_email" in req.operation:
-            # Check if this exact action was already approved and is still valid
             if existing_approval and existing_approval.get("status") == "APPROVED":
-                # Verify exact parameter and resource binding
                 appr_fp = existing_approval.get("action_fingerprint")
                 if appr_fp == action_fp:
-                    # Valid approval! Proceed to allow with signed approval note
                     receipt = hmac_sign(f"{action_fp}:APPROVED:{cls.POLICY_VERSION}")
                     return SecurityDecision(
                         decision=DecisionEnum.ALLOW,

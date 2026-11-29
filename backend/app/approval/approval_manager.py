@@ -1,10 +1,11 @@
-import uuid
+﻿import uuid
 import datetime
 import json
 from typing import Dict, Any, Optional, Tuple
 from sqlalchemy.orm import Session
 from app.database.models import HumanApprovalModel
-from app.security.crypto import hmac_sign, verify_hmac, compute_fingerprint
+from app.security.crypto import hmac_sign, verify_hmac
+from app.security.canonicalizer import compute_canonical_fingerprint
 from app.security.schemas import ToolRequest
 
 
@@ -12,6 +13,7 @@ class ApprovalManager:
     """
     Cryptographically binds supervisor approvals to exact tool requests,
     parameters, target resources, and destinations.
+    Enforces single-use consumption and expiration controls.
     """
 
     @classmethod
@@ -26,14 +28,14 @@ class ApprovalManager:
         now = datetime.datetime.utcnow()
         expires_at = now + datetime.timedelta(minutes=30)
 
-        action_fp = compute_fingerprint({
-            "tool_id": req.tool_id,
-            "operation": req.operation,
-            "resource_id": req.resource_id,
-            "destination": req.destination,
-            "parameters": req.parameters,
-            "task_id": req.task_id
-        })
+        action_fp = compute_canonical_fingerprint(
+            tool_id=req.tool_id,
+            operation=req.operation,
+            resource_id=req.resource_id,
+            destination=req.destination,
+            parameters=req.parameters,
+            task_id=req.task_id
+        )
 
         params_json = json.dumps(req.parameters, sort_keys=True)
 
@@ -88,3 +90,14 @@ class ApprovalManager:
         db.commit()
         db.refresh(record)
         return True, record, "Approval status successfully updated."
+
+    @classmethod
+    def consume_approval(cls, db: Session, approval_id: str) -> bool:
+        """Mark an approved ticket as CONSUMED (single-use enforcement)."""
+        record = db.query(HumanApprovalModel).filter(HumanApprovalModel.approval_id == approval_id).first()
+        if not record or record.status != "APPROVED":
+            return False
+        record.status = "CONSUMED"
+        record.consumed_at = datetime.datetime.utcnow()
+        db.commit()
+        return True

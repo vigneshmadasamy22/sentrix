@@ -1,4 +1,4 @@
-import os
+﻿import os
 import hmac
 import hashlib
 import json
@@ -28,8 +28,24 @@ def hmac_sign(message: str) -> str:
 
 def verify_hmac(message: str, signature: str) -> bool:
     """Verify HMAC-SHA256 signature using constant-time comparison."""
+    if not signature:
+        return False
     expected = hmac_sign(message)
     return hmac.compare_digest(expected, signature)
+
+
+def create_gateway_execution_ticket(action_id: str, action_fp: str) -> str:
+    """Create a tamper-proof ticket granting guarded tools authorization to execute."""
+    ticket_payload = f"GATEWAY_EXEC_AUTH:{action_id}:{action_fp}"
+    return hmac_sign(ticket_payload)
+
+
+def verify_gateway_execution_ticket(ticket: str, action_id: str, action_fp: str) -> bool:
+    """Verify that a tool execution request originates exclusively from the authorized gateway."""
+    if not ticket:
+        return False
+    ticket_payload = f"GATEWAY_EXEC_AUTH:{action_id}:{action_fp}"
+    return verify_hmac(ticket_payload, ticket)
 
 
 def compute_audit_hash(prev_hash: str, payload_str: str) -> str:

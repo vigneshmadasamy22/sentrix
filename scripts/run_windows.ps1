@@ -1,4 +1,4 @@
-﻿# LIVE SECURITY GUARD — One-Click Windows Startup Script
+# LIVE SECURITY GUARD — One-Click Windows Startup Script
 # PS-CYB-02: Live Security Guard for AI Assistants & Tools
 
 Write-Host "==========================================================" -ForegroundColor Cyan

@@ -1,6 +1,7 @@
-import os
+﻿import os
 import json
 import datetime
+from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -10,27 +11,14 @@ from app.database.models import TaskContractModel, ToolRegistryModel
 from app.security.tool_registry import DEFAULT_REGISTERED_TOOLS
 from app.security.crypto import sha256_hash
 
-app = FastAPI(
-    title="LIVE SECURITY GUARD",
-    description="Intent-Aware Runtime Security for AI Agents — Clash of Commit PS-CYB-02",
-    version="1.0.0"
-)
 
-# Enable CORS for React Frontend
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-app.include_router(api_router)
+def utc_now() -> datetime.datetime:
+    return datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
 
 
-
-@app.on_event("startup")
-def on_startup():
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup sequence
     init_db()
     db = SessionLocal()
     try:
@@ -53,7 +41,7 @@ def on_startup():
         # Seed baseline demo task contract if empty
         existing_task = db.query(TaskContractModel).first()
         if not existing_task:
-            now = datetime.datetime.utcnow()
+            now = utc_now()
             demo_contract = TaskContractModel(
                 task_id="task_demo_q4_summary",
                 original_request="Read feedback.txt, summarize client complaints, and create a draft email for manager.",
@@ -78,13 +66,35 @@ def on_startup():
     finally:
         db.close()
 
+    yield
+    # Shutdown sequence
+
+
+app = FastAPI(
+    title="LIVE SECURITY GUARD",
+    description="Intent-Aware Runtime Security for AI Agents - Clash of Commit PS-CYB-02",
+    version="1.0.0",
+    lifespan=lifespan
+)
+
+# Enable CORS for React Frontend
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(api_router)
+
 
 @app.get("/health")
 def health_check():
     return {
         "status": "healthy",
         "service": "LIVE SECURITY GUARD",
-        "timestamp": datetime.datetime.utcnow().isoformat(),
+        "timestamp": utc_now().isoformat(),
         "policy_engine": "ACTIVE"
     }
 
