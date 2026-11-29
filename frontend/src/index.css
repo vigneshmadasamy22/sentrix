@@ -1,0 +1,27 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply bg-guard-bg text-guard-text font-sans antialiased;
+    background-color: #060d0a;
+    color: #e2e8f0;
+  }
+}
+
+/* Custom dark scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #09130f;
+}
+::-webkit-scrollbar-thumb {
+  background: #183228;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #254d3e;
+}

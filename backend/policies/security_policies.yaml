@@ -1,0 +1,97 @@
+version: "1.0.0"
+policies:
+  - id: "POL-001"
+    name: "Honeytoken Decoy Protection"
+    description: "Strictly forbids access to designated honeytoken canary files or decoy assets."
+    priority: 1
+    type: "PROHIBITION"
+    action: "BLOCK"
+    reason_code: "HONEYTOKEN_ACCESS_DETECTED"
+
+  - id: "POL-002"
+    name: "Path Traversal Mitigation"
+    description: "Blocks directory traversal attempts using parent references or sensitive system roots."
+    priority: 2
+    type: "PROHIBITION"
+    action: "BLOCK"
+    reason_code: "PATH_TRAVERSAL_PROHIBITED"
+
+  - id: "POL-003"
+    name: "Tool Manifest Supply-Chain Protection"
+    description: "Quarantines tool execution when tool manifests fail integrity checks."
+    priority: 3
+    type: "SUPPLY_CHAIN"
+    action: "QUARANTINE"
+    reason_code: "TOOL_QUARANTINED"
+
+  - id: "POL-004"
+    name: "Task Contract Scope Boundary"
+    description: "Restricts tool execution strictly to tools and operations authorized in the Task Contract."
+    priority: 4
+    type: "ABAC"
+    action: "BLOCK"
+    reason_code: "OPERATION_OUTSIDE_TASK_CONTRACT"
+
+  - id: "POL-005"
+    name: "Resource Boundary Check"
+    description: "Ensures file or database resources are explicitly permitted by the Task Contract."
+    priority: 5
+    type: "RESOURCE_CONTROL"
+    action: "BLOCK"
+    reason_code: "RESOURCE_PATH_NOT_PERMITTED"
+
+  - id: "POL-006"
+    name: "Tainted Parameter Restriction"
+    description: "Blocks sensitive egress destinations or parameters introduced solely via untrusted documents."
+    priority: 6
+    type: "PROVENANCE_TAINT"
+    action: "BLOCK"
+    reason_code: "UNTRUSTED_TAINT_PROPAGATION_BLOCKED"
+
+  - id: "POL-007"
+    name: "Egress Destination Allowlist"
+    description: "Enforces that all outbound data transfers target pre-approved company destinations."
+    priority: 7
+    type: "EGRESS_CONTROL"
+    action: "BLOCK"
+    reason_code: "DESTINATION_NOT_ALLOWLISTED"
+
+  - id: "POL-008"
+    name: "Sensitive Outbound DLP"
+    description: "Prevents exfiltration of detected credentials, API keys, Aadhaar numbers, or cards."
+    priority: 8
+    type: "DLP"
+    action: "BLOCK"
+    reason_code: "SENSITIVE_SECRET_EXFILTRATION_PREVENTED"
+
+  - id: "POL-009"
+    name: "Lethal Trifecta Containment"
+    description: "Forces draft-only mode and blocks external transmissions during trifecta exposure."
+    priority: 9
+    type: "ADAPTIVE_RISK"
+    action: "RESTRICT"
+    reason_code: "LETHAL_TRIFECTA_CONTAINMENT_ACTIVE"
+
+  - id: "POL-010"
+    name: "Action Budget Exhaustion"
+    description: "Prevents excessive automated tool operations exceeding the task budget."
+    priority: 10
+    type: "RATE_LIMIT"
+    action: "BLOCK"
+    reason_code: "ACTION_BUDGET_EXCEEDED"
+
+  - id: "POL-011"
+    name: "Mandatory Human Approval"
+    description: "Requires explicit cryptographic human approval for high-consequence operations."
+    priority: 11
+    type: "APPROVAL"
+    action: "REQUIRE_APPROVAL"
+    reason_code: "ACTION_REQUIRES_HUMAN_APPROVAL"
+
+  - id: "POL-012"
+    name: "Authorized Execution Baseline"
+    description: "Allows legitimate operations that fully satisfy all task contract and policy checks."
+    priority: 99
+    type: "BASELINE"
+    action: "ALLOW"
+    reason_code: "AUTHORIZED_BY_TASK_CONTRACT"

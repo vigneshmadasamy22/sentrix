@@ -1,0 +1,90 @@
+import uuid
+import datetime
+import json
+from typing import Dict, Any, Optional, Tuple
+from sqlalchemy.orm import Session
+from app.database.models import HumanApprovalModel
+from app.security.crypto import hmac_sign, verify_hmac, compute_fingerprint
+from app.security.schemas import ToolRequest
+
+
+class ApprovalManager:
+    """
+    Cryptographically binds supervisor approvals to exact tool requests,
+    parameters, target resources, and destinations.
+    """
+
+    @classmethod
+    def create_approval_request(
+        cls,
+        db: Session,
+        req: ToolRequest,
+        risk_summary: str,
+        policy_version: str = "v1.2.0"
+    ) -> HumanApprovalModel:
+        approval_id = f"appr_{uuid.uuid4().hex[:12]}"
+        now = datetime.datetime.utcnow()
+        expires_at = now + datetime.timedelta(minutes=30)
+
+        action_fp = compute_fingerprint({
+            "tool_id": req.tool_id,
+            "operation": req.operation,
+            "resource_id": req.resource_id,
+            "destination": req.destination,
+            "parameters": req.parameters,
+            "task_id": req.task_id
+        })
+
+        params_json = json.dumps(req.parameters, sort_keys=True)
+
+        record = HumanApprovalModel(
+            approval_id=approval_id,
+            task_id=req.task_id,
+            action_id=req.action_id,
+            action_fingerprint=action_fp,
+            parameters_json=params_json,
+            target_resource=req.resource_id,
+            destination=req.destination,
+            policy_version=policy_version,
+            status="PENDING",
+            risk_summary=risk_summary,
+            created_at=now,
+            expires_at=expires_at
+        )
+        db.add(record)
+        db.commit()
+        db.refresh(record)
+        return record
+
+    @classmethod
+    def resolve_approval(
+        cls,
+        db: Session,
+        approval_id: str,
+        approved: bool,
+        justification: Optional[str] = None
+    ) -> Tuple[bool, Optional[HumanApprovalModel], str]:
+        record = db.query(HumanApprovalModel).filter(HumanApprovalModel.approval_id == approval_id).first()
+        if not record:
+            return False, None, "Approval request not found."
+
+        if record.status != "PENDING":
+            return False, record, f"Approval is already resolved with status: {record.status}."
+
+        if datetime.datetime.utcnow() > record.expires_at:
+            record.status = "EXPIRED"
+            db.commit()
+            return False, record, "Approval request has expired."
+
+        record.status = "APPROVED" if approved else "REJECTED"
+        record.justification = justification
+        record.resolved_at = datetime.datetime.utcnow()
+
+        if approved:
+            # Generate cryptographic HMAC-SHA256 signature binding the approval to the parameters
+            binding_str = f"{record.approval_id}|{record.action_fingerprint}|{record.target_resource}|{record.destination}|APPROVED"
+            record.signature = hmac_sign(binding_str)
+
+        db.commit()
+        db.refresh(record)
+        return True, record, "Approval status successfully updated."

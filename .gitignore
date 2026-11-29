@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.db
+*.sqlite3
+node_modules/
+dist/
+.DS_Store
+Thumbs.db
+.env
+.pytest_cache/
+mock_workspace/
+test_sim_workspace/

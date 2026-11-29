@@ -1,0 +1,23 @@
+version: '3.8'
+
+services:
+  gateway-backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: live-security-guard-gateway
+    ports:
+      - "8000:8000"
+    environment:
+      - DATABASE_URL=sqlite:///./live_guard.db
+      - GUARD_HMAC_SECRET=clash-of-commit-hackathon-2026-production-key
+      - PYTHONUNBUFFERED=1
+    volumes:
+      - ./backend/data:/app/data
+      - ./backend/mock_workspace:/app/mock_workspace
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
