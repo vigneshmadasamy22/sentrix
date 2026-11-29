@@ -1,14 +1,15 @@
 import React, { useState } from 'react';
-import { Play, Power, Search, User } from 'lucide-react';
+import { Play, Power, Search, User, Sparkles } from 'lucide-react';
 import { api } from '../services/api';
 
 interface HeaderProps {
   currentTabName: string;
   onRunDemo?: () => void;
+  onOpenWalkthrough?: () => void;
   isRunningDemo?: boolean;
 }
 
-export const Header: React.FC<HeaderProps> = ({ currentTabName, onRunDemo, isRunningDemo = false }) => {
+export const Header: React.FC<HeaderProps> = ({ currentTabName, onRunDemo, onOpenWalkthrough, isRunningDemo = false }) => {
   const [isFrozen, setIsFrozen] = useState(false);
   const [sessionMsg, setSessionMsg] = useState<string | null>(null);
 
@@ -60,6 +61,15 @@ export const Header: React.FC<HeaderProps> = ({ currentTabName, onRunDemo, isRun
             {sessionMsg}
           </span>
         )}
+
+        <button
+          onClick={onOpenWalkthrough}
+          className="flex items-center space-x-2 px-3 py-1.5 rounded-xl text-xs font-semibold bg-[rgba(0,212,166,0.12)] hover:bg-[rgba(0,212,166,0.22)] text-[#00D4A6] border border-[rgba(0,212,166,0.35)] shadow-[0_0_15px_rgba(0,212,166,0.15)] transition duration-200"
+          title="Open Step-by-Step 7-Scene Interactive Hackathon Walkthrough"
+        >
+          <Sparkles className="w-3.5 h-3.5 text-[#00D4A6]" />
+          <span>Walkthrough</span>
+        </button>
 
         <button
           onClick={onRunDemo}

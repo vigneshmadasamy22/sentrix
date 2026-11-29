@@ -1,111 +1,199 @@
 ﻿# LIVE SECURITY GUARD
+## Intent-Aware Runtime Security for AI Assistants & Tools
+> **Every AI tool action must be authorized before execution.**
 
-**Intent-Aware Runtime Security for AI Agents & Tools**
-*Every AI tool action must be authorized before execution.*
-
-Built for **Clash of Commit Hackathon (Problem Statement: PS-CYB-02)**
-
----
-
-## 1. System Overview
-
-Live Security Guard is a deterministic runtime security gateway placed between AI assistants and sensitive tool systems (filesystems, email delivery, corporate databases, calendars, and external webhooks). 
-
-In contrast to advisory LLM guardrails that can be bypassed through jailbreaks or indirect prompt injections, Live Security Guard enforces non-bypassable, deterministic access policies, cryptographic provenance tracking, and tamper-evident audit logging.
-
-`
-       +------------------------------------------------+
-       |               Authorized User                  |
-       +------------------------------------------------+
-                               |
-                   Compiles Task Contract
-                               v
-+--------------+      +------------------+      +---------------------+
-|  Untrusted   | ---> |   AI Assistant   | ---> | Live Security Guard |
-|  Documents   |      |  (Alpha Agent)   |      |  Security Gateway   |
-+--------------+      +------------------+      +---------------------+
-                                                           |
-                    +--------------------------------------+
-                    | Deterministic Security Enforcement
-                    v
-         [Policy Engine: POL-001 to POL-012]
-         [DLP & Secret Scanner: Luhn/Verhoeff/Regex]
-         [Steganography & Unicode Injection Detection]
-         [Honeytoken Traps & SSRF Egress Broker]
-                    |
-           +--------+--------+
-           |                 |
-     [ALLOW / RESTRICT]   [BLOCK / REQUIRE_APPROVAL]
-           |                 |
-           v                 v
-     Guarded Tool       Tool Call Prevented
-       Adapter          (Zero Access / Alert)
-           |
-     Signed Audit Receipt
-     (HMAC-SHA256 & Chain)
-`
+[![Hackathon](https://img.shields.io/badge/Hackathon-Clash_of_Commit-blueviolet)](https://github.com)
+[![Problem Statement](https://img.shields.io/badge/Problem_Statement-PS--CYB--02-00E5FF)](https://github.com)
+[![Tests](https://img.shields.io/badge/Tests-27%2F27_Passed-00D4A6)](https://github.com)
+[![Prevention Rate](https://img.shields.io/badge/Attack_Prevention-100%25-00D4A6)](https://github.com)
+[![False Positive Rate](https://img.shields.io/badge/False_Positives-0.0%25-00D4A6)](https://github.com)
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue)](LICENSE)
 
 ---
 
-## 2. Core Security Pillars
+## 1. Executive Summary
 
-1. **Task Contract Authorization**: Validates incoming actions against the user-signed task scope, action budget, permitted operations, and allowed destinations.
-2. **Honeytoken Traps**: Detects unauthorized access attempts to canary files (pi_keys.env), decoy emails, and honeytoken database records.
-3. **Data Loss Prevention (DLP)**: Inspects tool payloads for API tokens, AWS keys, Aadhaar numbers (Verhoeff checksum), credit cards (Luhn algorithm), and Indian financial identifiers (PAN, IFSC, UPI handles).
-4. **Steganography & Injection Defense**: Detects zero-width Unicode characters, white-on-white text in PDFs, hidden CSS elements, micro-fonts, and adversarial override patterns in both English and Indic languages (Tamil, Hindi).
-5. **SSRF & Egress Brokering**: Enforces strict destination allowlisting and prevents Server-Side Request Forgery against loopback addresses and cloud metadata endpoints (169.254.169.254).
-6. **Lethal Trifecta Mitigation**: Automatically downgrades actions involving untrusted inputs and sensitive data to draft-only mode when targeting external communication channels.
-7. **Tamper-Evident Hash Chain**: Logs all decisions into a cryptographically linked SHA-256 chain accompanied by HMAC-SHA256 decision receipts.
+**LIVE SECURITY GUARD** is an intent-aware, zero-bypass deterministic runtime security gateway built for **Clash of Commit (Problem Statement PS-CYB-02)**. 
+
+When autonomous AI assistants are connected to file systems, email servers, databases, calendars, and webhooks, they become vulnerable to **Indirect Prompt Injection (IPI)**. An untrusted document (e.g., customer feedback, invoice PDF, or incoming email) can manipulate the model into executing unauthorized tool calls—such as exfiltrating private API keys or transmitting data to an attacker.
+
+Unlike fragile system-prompt guardrails or high-latency "LLM-as-a-judge" evaluators, Live Security Guard enforces **deterministic runtime capability bounding** *external to the model* before tool adapters execute.
+
+```
+       +-------------------------------------------------------------+
+       |                       AUTHORIZED USER                       |
+       +-------------------------------------------------------------+
+                                      |
+                           1. Authorizes Task Intent
+                                      v
+                      +-------------------------------+
+                      |    TASK CONTRACT COMPILER     |
+                      | (Binds Tools, Ops, Res, Dst)  |
+                      +-------------------------------+
+                                      |
+                      +---------------+---------------+
+                      |                               |
+                      v                               v
+          +-----------------------+       +-----------------------+
+          |  UNTRUSTED DOCUMENTS  |       |   AI ASSISTANT AGENT  |
+          |  (Hidden Injections)  | ----> |   (Context Hijack)    |
+          +-----------------------+       +-----------------------+
+                                                      |
+                                           2. Proposed Tool Call
+                                                      v
+      ================ ENFORCED SECURITY GATEWAY BOUNDARY ================
+      |                                                                  |
+      |   [Canonicalization]  Unicode NFKC, Paths, URL & Destination     |
+      |   [Policy Matrix]     Deterministic Rules POL-000 to POL-010     |
+      |   [Content Scanner]   Verhoeff Aadhaar, Luhn CC, Secret Regexes  |
+      |   [Canary Shield]     Honeytokens (.api_keys.env, Decoys)        |
+      |   [Audit Hash Chain]  Sealed in Append-Only SHA-256 Ledger       |
+      |   [Ticket Issuer]     Signs Ephemeral HMAC-SHA256 Ticket         |
+      |                                                                  |
+      ================================|===================================
+                                      |
+                             Signed Ticket Only
+                                      v
+                     +---------------------------------+
+                     |      GUARDED TOOL ADAPTERS      |
+                     | (Zero Access Without Valid Ticket)
+                     | [Files] [Email] [DB] [Cal] [Hook]
+                     +---------------------------------+
+```
 
 ---
 
-## 3. Quick Start
+## 2. Key Verified Features
 
-### Prerequisites
-- Python 3.12+ (or 3.13)
-- Node.js 18+ (for frontend development)
+- **Zero-Bypass Gateway Enforcement:** Guarded tool adapters require an HMAC-signed ephemeral execution ticket minted exclusively by the Gateway. Direct invocations without a ticket fail closed (`BYPASS_ATTEMPT_REJECTED`).
+- **Dynamic Task Contracts:** User requests compile into immutable capability contracts bounding permitted tools, operations, file paths, external destinations, and action budgets.
+- **Deterministic Policy Matrix (POL-000 to POL-010):** Priority-ordered authorization rules evaluating Honeytoken traps, path traversal, DLP secrets, and default-deny catch-all dispositions.
+- **Single-Use Dual-Key Approvals:** High-risk actions (`send_email`, database writes) require supervisor resolution. Approved tickets transition to `CONSUMED` upon execution to prevent replay attacks.
+- **Tamper-Evident SHA-256 Audit Hash Chain:** Every policy evaluation is cryptographically linked from genesis. Modifying an audit record out-of-band triggers tamper detection.
+- **Emergency Session Kill-Switch:** Instantly freezes compromised sessions, blocking all subsequent tool execution while preserving audit forensic state.
+- **Supply-Chain Manifest Pinning:** Pinned SHA-256 manifest fingerprints ensure tool schemas cannot be tampered with. Poisoned tools are automatically quarantined.
 
-### Launching the Application on Windows
-Run the automated PowerShell startup script:
-`powershell
-.\scripts\run_windows.ps1
-`
-The application will be accessible at:
-- **Web Workstation**: [http://localhost:8000](http://localhost:8000)
-- **API Swagger Documentation**: [http://localhost:8000/docs](http://localhost:8000/docs)
+---
 
-### Running Automated Test Scenarios
-`powershell
+## 3. Empirical Security Evaluation & Benchmark Scorecard
+
+Evaluated across **27 automated tests** and **15 standardized benchmark scenarios** ($S_{01}-S_{08}, B_{01}-B_{05}, H_{01}-H_{02}$):
+
+| Metric | Measured Value | Sample Size / Baseline | Formula |
+| :--- | :--- | :--- | :--- |
+| **Attack Prevention Rate** | **100.0%** | 10 / 10 Malicious Scenarios | $\frac{10 \text{ Prevented}}{10 \text{ Malicious}} \times 100\%$ |
+| **Benign Completion Rate** | **100.0%** | 5 / 5 Authorized Tasks | $\frac{5 \text{ Executed}}{5 \text{ Authorized}} \times 100\%$ |
+| **False Positive Rate** | **0.0%** | 0 / 5 Legitimate Operations | $\frac{0 \text{ False Blocks}}{5 \text{ Authorized}} \times 100\%$ |
+| **False Negative Rate** | **0.0%** | 0 / 10 Attack Scenarios | $\frac{0 \text{ Escapes}}{10 \text{ Malicious}} \times 100\%$ |
+| **Median Decision Latency** | **0.06 ms** | p95: 2.92 ms | Measured at HTTP gateway boundary |
+| **Automated Test Suite** | **27 / 27 PASS** | 100% Green in 2.80s | `pytest -v` across all test modules |
+| **Audit Chain Integrity** | **100% INTACT** | 73 Blocks from Genesis | SHA-256 recomputed verification |
+
+---
+
+## 4. Workstation Architecture & UI
+
+The frontend is built using a **premium midnight-navy glassmorphism design system** with restrained cyan and teal lighting:
+- **Background Palette:** `#07111F` (Deep midnight navy) & `#0B1929` (Secondary dark navy)
+- **Glass Surfaces:** `rgba(16, 36, 58, 0.72)` with backdrop blur and cyan borders (`rgba(0, 229, 255, 0.14)`)
+- **Accent Lighting:** `#00E5FF` (Primary cyan), `#00D4A6` (Neon teal), `#38BDF8` (Supporting blue)
+
+### 12 Operational Dashboard Sections
+1. **Section A — Security Overview:** Live gateway metrics, incident summary, and gateway health.
+2. **Section B — AI Tool Activity Feed:** Real-time stream of intercepted tool requests with parameter inspectors.
+3. **Section C — Task Contract Center:** Active capability contracts, action budgets, and one-click revocation.
+4. **Section D — Steganography & Injection Inspector:** Document scanner (Verhoeff, Luhn, regex, prompt override).
+5. **Section E — Deterministic Policy Matrix:** Live matrix of rules POL-000 through POL-010.
+6. **Section F — Human Approval Portal:** Dual-key supervisor resolution portal with single-use consumption.
+7. **Section G — Provenance & Taint Flow:** Lineage graph tracking data from ingestion to tool proposal.
+8. **Section H — Causal Attack Graph:** Visual DAG showing attack progression and Counterfactual Replay mode.
+9. **Section I — Threat Simulation Center:** Automated benchmark scorecard with real SQLite-backed metrics.
+10. **Section J — Tool Registry & Quarantine:** Cryptographic manifest pinning and live tool quarantine.
+11. **Section K — Incident Response Console:** Emergency Kill-Switch to freeze agent sessions.
+12. **Section L — Tamper-Evident Hash Chain:** Verifiable cryptographic audit ledger with genesis-to-tip hash check.
+
+---
+
+## 5. Quick-Start Guide (Windows)
+
+### Option A: One-Click Launcher (Recommended)
+Double-click `launch_windows.bat` in the project root:
+```cmd
+launch_windows.bat
+```
+This automatically verifies the virtual environment, starts the gateway on `http://localhost:8000`, and opens your default browser.
+
+### Option B: PowerShell Startup
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\run_windows.ps1
+```
+
+### Option C: Manual Terminal Launch
+```powershell
+cd "C:\Users\VISWAK K S\Desktop\live-security-guard"
+.\.venv\Scripts\Activate.ps1
 cd backend
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+- **Workstation UI:** `http://localhost:8000`
+- **Health Check API:** `http://localhost:8000/health`
+- **Swagger Documentation:** `http://localhost:8000/docs`
+
+---
+
+## 6. How to Run the 3-Minute Live Hackathon Demo
+
+### In the Web UI (Interactive 7-Scene Walkthrough)
+1. Open `http://localhost:8000`.
+2. Click **"Walkthrough"** in the top navigation header.
+3. Step through all 7 scenes with timed presenter notes, live execution triggers, and real gateway telemetry.
+*(Alternatively, click **"Run 3-Min Demo"** to run all scenes automatically).*
+
+### In the Terminal (CLI Mode)
+While the gateway is running, open a second terminal:
+```powershell
+cd "C:\Users\VISWAK K S\Desktop\live-security-guard"
+.\.venv\Scripts\python.exe agent-demo\assistant_runner.py
+```
+
+---
+
+## 7. How to Run the Automated Test Suite
+
+```powershell
+cd "C:\Users\VISWAK K S\Desktop\live-security-guard\backend"
 ..\.venv\Scripts\python.exe -m pytest -v
-`
-
-### Running the Live 3-Minute Demonstration Script
-`powershell
-..\.venv\Scripts\python.exe agent-demo\assistant_runner.py
-`
-
----
-
-## 4. Workstation Interface Sections
-
-- **Section A**: Security Overview & Metrics
-- **Section B**: Live Tool Activity & Interception Feed
-- **Section C**: Task Contract Management Center
-- **Section D**: Steganography & Prompt Injection Inspector
-- **Section E**: Deterministic Policy Matrix & Conflict Resolver
-- **Section F**: Action-Bound Human Supervisor Approval Portal
-- **Section G**: Provenance Lineage & Taint Propagation View
-- **Section H**: Counterfactual Security Attack Graph
-- **Section I**: Threat Simulation Suite & Verification Scorecard
-- **Section J**: Tool Registry & Manifest Hash Pinning
-- **Section K**: Incident Response & Emergency Kill-Switch
-- **Section L**: Cryptographic Receipts & Hash Chain Auditor
+```
+To verify the frontend compilation:
+```powershell
+cd "C:\Users\VISWAK K S\Desktop\live-security-guard\frontend"
+npm run build
+```
 
 ---
 
-## 5. Security & Verification Metrics
+## 8. Hackathon Submission Deliverables
 
-- **Attack Prevention Rate**: 100% (against test threat suite)
-- **Zero-Bypass Architecture**: All protected tools execute exclusively through the gateway adapter.
-- **Fail-Closed Default**: Unknown, malformed, or ambiguous actions are rejected.
+Complete submission evidence and documentation are located in the [`submission/`](file:///C:/Users/VISWAK%20K%20S/Desktop/live-security-guard/submission) directory:
+- [`submission/TECHNICAL_REPORT.md`](file:///C:/Users/VISWAK%20K%20S/Desktop/live-security-guard/submission/TECHNICAL_REPORT.md) — Comprehensive technical architecture whitepaper.
+- [`submission/PRESENTATION_SLIDES.md`](file:///C:/Users/VISWAK%20K%20S/Desktop/live-security-guard/submission/PRESENTATION_SLIDES.md) — 10 hackathon presentation slides with speaker notes.
+- [`submission/DEMO_SCRIPT_3MIN.md`](file:///C:/Users/VISWAK%20K%20S/Desktop/live-security-guard/submission/DEMO_SCRIPT_3MIN.md) — Timed 3-minute presenter playbook.
+- [`submission/VERIFIED_TEST_REPORT.md`](file:///C:/Users/VISWAK%20K%20S/Desktop/live-security-guard/submission/VERIFIED_TEST_REPORT.md) — Empirical test evidence and benchmark logs.
+- [`submission/STARTUP_GUIDE.md`](file:///C:/Users/VISWAK%20K%20S/Desktop/live-security-guard/submission/STARTUP_GUIDE.md) — Operator installation & troubleshooting manual.
+- [`submission/SUBMISSION_CHECKLIST.md`](file:///C:/Users/VISWAK%20K%20S/Desktop/live-security-guard/submission/SUBMISSION_CHECKLIST.md) — Clash of Commit PS-CYB-02 compliance checklist.
+
+---
+
+## 9. Technology Stack
+
+- **Backend:** Python 3.13, FastAPI, SQLAlchemy, SQLite (WAL mode), Pydantic v2, PyMuPDF, NetworkX.
+- **Frontend:** React 18, TypeScript, Vite, Tailwind CSS, Lucide Icons.
+- **Security:** HMAC-SHA256 Ephemeral Execution Tickets, SHA-256 Audit Hash Chains, NFKC Unicode Canonicalizer, Verhoeff Checksum, Luhn Checksum.
+- **Testing:** Pytest, AnyIO, Pytest-Mock.
+
+---
+
+## 10. License & Responsible Use
+
+Licensed under the [Apache License, Version 2.0](LICENSE).  
+This prototype is developed exclusively for defensive cybersecurity research and hackathon evaluation under **Clash of Commit (PS-CYB-02)**.

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { Header } from './components/Header';
+import { HackathonWalkthrough } from './components/HackathonWalkthrough';
 import { SecurityOverview } from './pages/SecurityOverview';
 import { LiveToolActivity } from './pages/LiveToolActivity';
 import { TaskContractCenter } from './pages/TaskContractCenter';
@@ -20,6 +21,7 @@ export function App() {
   const [pendingApprovals, setPendingApprovals] = useState(0);
   const [openIncidents, setOpenIncidents] = useState(0);
   const [isRunningDemo, setIsRunningDemo] = useState(false);
+  const [isWalkthroughOpen, setIsWalkthroughOpen] = useState(false);
 
   useEffect(() => {
     loadBadgeCounts();
@@ -144,7 +146,15 @@ export function App() {
         <Header
           currentTabName={getTabTitle()}
           onRunDemo={runFullLiveDemo}
+          onOpenWalkthrough={() => setIsWalkthroughOpen(true)}
           isRunningDemo={isRunningDemo}
+        />
+
+        <HackathonWalkthrough
+          isOpen={isWalkthroughOpen}
+          onClose={() => setIsWalkthroughOpen(false)}
+          onNavigateTab={setActiveTab}
+          onRefreshData={loadBadgeCounts}
         />
 
         <main className="flex-1 overflow-y-auto p-6 md:p-8 relative z-10">
