@@ -1,4 +1,4 @@
-﻿import json
+import json
 import uuid
 import datetime
 import threading
