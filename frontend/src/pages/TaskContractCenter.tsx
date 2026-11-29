@@ -1,7 +1,10 @@
-﻿import React, { useState, useEffect } from 'react';
-import { FileCheck, Plus, XCircle, CheckCircle, Shield, AlertTriangle, ArrowRight, Lock } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { FileCheck, Plus, Shield } from 'lucide-react';
 import { api } from '../services/api';
 import { TaskContract } from '../types';
+import { GlassPanel } from '../components/ui/GlassPanel';
+import { StatusBadge } from '../components/ui/StatusBadge';
+import { ActionButton } from '../components/ui/ActionButton';
 
 export const TaskContractCenter: React.FC = () => {
   const [tasks, setTasks] = useState<TaskContract[]>([]);
@@ -49,7 +52,7 @@ export const TaskContractCenter: React.FC = () => {
   };
 
   const handleRevoke = async (taskId: string) => {
-    if (confirm(Revoke Task Contract ? All dependent AI tool operations will be immediately blocked.)) {
+    if (confirm(`Revoke Task Contract ${taskId}? All dependent AI tool operations will be immediately blocked.`)) {
       await api.revokeTask(taskId);
       await loadTasks();
     }
@@ -57,8 +60,7 @@ export const TaskContractCenter: React.FC = () => {
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
-      {/* Top Banner */}
-      <div className="glass-panel p-6 rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <GlassPanel className="p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="flex items-center space-x-2 text-[#00E5FF] text-xs font-mono mb-1">
             <FileCheck className="w-4 h-4 text-[#00E5FF]" />
@@ -74,10 +76,9 @@ export const TaskContractCenter: React.FC = () => {
             <Shield className="w-3.5 h-3.5" /> Deterministic Least Privilege
           </span>
         </div>
-      </div>
+      </GlassPanel>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left 2 Cols: Registered Task Contracts */}
         <div className="lg:col-span-2 space-y-4">
           <div className="flex items-center justify-between text-xs font-mono text-[#8496AA] px-1">
             <span>REGISTERED CONTRACTS ({tasks.length})</span>
@@ -87,18 +88,16 @@ export const TaskContractCenter: React.FC = () => {
           {tasks.map((task) => {
             const isRevoked = task.revoked;
             return (
-              <div
+              <GlassPanel
                 key={task.task_id}
-                className={glass-panel p-5 rounded-2xl transition space-y-3 }
+                className={`p-5 space-y-3 transition ${
+                  isRevoked ? 'opacity-60 border-[rgba(255,59,85,0.3)]' : 'border-[rgba(0,229,255,0.20)]'
+                }`}
               >
                 <div className="flex items-center justify-between">
                   <div className="flex items-center space-x-3">
                     <span className="font-mono text-xs font-bold text-[#00E5FF]">{task.task_id}</span>
-                    <span
-                      className={	ext-[10px] font-mono px-2 py-0.5 rounded-full font-bold border }
-                    >
-                      {isRevoked ? 'REVOKED' : 'ACTIVE CAPABILITY'}
-                    </span>
+                    <StatusBadge status={isRevoked ? 'REVOKED' : 'ACTIVE'} size="sm" />
                   </div>
 
                   {!isRevoked && (
@@ -148,13 +147,12 @@ export const TaskContractCenter: React.FC = () => {
                     <span className="text-[#38BDF8]">{task.permitted_destinations.join(', ')}</span>
                   </div>
                 </div>
-              </div>
+              </GlassPanel>
             );
           })}
         </div>
 
-        {/* Right 1 Col: Contract Compiler Form */}
-        <div className="glass-panel p-6 rounded-2xl">
+        <GlassPanel className="p-6">
           <div className="flex items-center space-x-2 pb-4 border-b border-[rgba(0,229,255,0.14)]">
             <Plus className="w-4 h-4 text-[#00E5FF]" />
             <h3 className="text-sm font-bold text-[#E6F1FF] tracking-wide font-sans">
@@ -191,15 +189,15 @@ export const TaskContractCenter: React.FC = () => {
               <div>• Required human supervisor approval on transmission</div>
             </div>
 
-            <button
+            <ActionButton
               type="submit"
-              className="w-full py-2.5 rounded-xl font-bold bg-gradient-to-r from-[rgba(0,229,255,0.20)] to-[rgba(0,212,166,0.20)] hover:from-[rgba(0,229,255,0.30)] hover:to-[rgba(0,212,166,0.30)] text-[#00E5FF] border border-[rgba(0,229,255,0.40)] shadow-[0_0_15px_rgba(0,229,255,0.15)] flex items-center justify-center space-x-2 transition"
+              icon={FileCheck}
+              className="w-full py-2.5"
             >
-              <FileCheck className="w-4 h-4" />
-              <span>Compile & Sign Capability Contract</span>
-            </button>
+              Compile & Sign Capability Contract
+            </ActionButton>
           </form>
-        </div>
+        </GlassPanel>
       </div>
     </div>
   );

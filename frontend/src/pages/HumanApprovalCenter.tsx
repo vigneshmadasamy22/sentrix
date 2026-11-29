@@ -1,9 +1,14 @@
 import React, { useState, useEffect } from 'react';
-import { UserCheck, CheckCircle2, XCircle, Clock, ShieldAlert, Key } from 'lucide-react';
+import { UserCheck, Check, X, Lock } from 'lucide-react';
 import { api } from '../services/api';
 import { HumanApproval } from '../types';
+import { GlassPanel } from '../components/ui/GlassPanel';
+import { StatusBadge } from '../components/ui/StatusBadge';
+import { ActionButton } from '../components/ui/ActionButton';
+import { LoadingState } from '../components/ui/LoadingState';
+import { EmptyState } from '../components/ui/EmptyState';
 
-export const HumanApprovalCenter: React.FC = () => {
+export const HumanApprovalCenter: React.FC<{ onResolved?: () => void }> = ({ onResolved }) => {
   const [approvals, setApprovals] = useState<HumanApproval[]>([]);
   const [loading, setLoading] = useState(false);
   const [justification, setJustification] = useState('Authorized by compliance security reviewer.');
@@ -28,117 +33,120 @@ export const HumanApprovalCenter: React.FC = () => {
     try {
       await api.decideApproval(approvalId, approved, justification);
       await loadApprovals();
+      if (onResolved) onResolved();
     } catch (err: any) {
       alert(`Error: ${err.message}`);
     }
   };
 
   return (
-    <div className="p-6 space-y-6 max-w-7xl mx-auto font-mono text-xs">
-      <div>
-        <h2 className="text-base font-bold text-slate-100 flex items-center gap-2">
-          <UserCheck className="w-4 h-4 text-amber-400" />
-          F. Human-In-The-Loop Approval Center
-        </h2>
-        <p className="text-slate-400 text-xs mt-0.5">
-          Action-bound cryptographic supervisor authorization. Approvals are cryptographically bound via HMAC-SHA256 to exact parameters.
-        </p>
-      </div>
-
-      {/* Approvals List */}
-      <div className="space-y-4">
-        {approvals.length === 0 ? (
-          <div className="bg-[#0b1713] border border-[#183228] p-8 rounded-xl text-center text-slate-500">
-            No pending or past approval tickets recorded. Trigger an action requiring approval (e.g. send_email) to view requests.
+    <div className="space-y-6 max-w-7xl mx-auto">
+      <GlassPanel className="p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <div className="flex items-center space-x-2 text-[#FFB020] text-xs font-mono mb-1">
+            <UserCheck className="w-4 h-4 text-[#FFB020]" />
+            <span className="tracking-wider uppercase">Section F • Action-Bound Supervisor Approval</span>
           </div>
+          <h2 className="text-xl font-bold text-[#E6F1FF]">Human Approval Center</h2>
+          <p className="text-xs text-[#A7B8CC] mt-1">
+            Cryptographic parameter-bound supervisor authorization. Approvals are signed via HMAC-SHA256, single-use, and cannot override absolute prohibitions.
+          </p>
+        </div>
+
+        <div className="flex items-center space-x-2">
+          <span className="px-3 py-1 rounded-xl text-xs font-mono bg-[rgba(255,176,32,0.12)] text-[#FFB020] border border-[#FFB020]/30 flex items-center gap-1.5">
+            <Lock className="w-3.5 h-3.5" /> Single-Use Execution Binding
+          </span>
+        </div>
+      </GlassPanel>
+
+      <div className="space-y-4">
+        {loading ? (
+          <LoadingState message="Loading approval tickets from gateway..." />
+        ) : approvals.length === 0 ? (
+          <EmptyState
+            icon={UserCheck}
+            title="No Pending Approval Tickets"
+            description="All high-consequence operations have been resolved or none have been submitted yet. Trigger an external email dispatch to generate a ticket."
+          />
         ) : (
           approvals.map((appr) => {
             const isPending = appr.status === 'PENDING';
             const isApproved = appr.status === 'APPROVED';
             return (
-              <div
+              <GlassPanel
                 key={appr.approval_id}
-                className={`bg-[#0b1713] border rounded-xl p-5 space-y-3 transition ${
+                className={`p-6 space-y-4 transition ${
                   isPending
-                    ? 'border-amber-500/50 shadow-[0_0_15px_rgba(245,158,11,0.1)]'
+                    ? 'border-[#FFB020]/50 shadow-[0_0_20px_rgba(255,176,32,0.15)]'
                     : isApproved
-                    ? 'border-emerald-500/30'
-                    : 'border-red-500/30'
+                    ? 'border-[#00D4A6]/40'
+                    : 'border-[rgba(0,229,255,0.15)]'
                 }`}
               >
-                <div className="flex items-center justify-between border-b border-[#183228] pb-3">
-                  <div className="flex items-center gap-2">
-                    <span className="font-bold text-slate-200">{appr.approval_id}</span>
-                    <span
-                      className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                        isPending
-                          ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 animate-pulse'
-                          : isApproved
-                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                          : 'bg-red-500/20 text-red-300 border border-red-500/40'
-                      }`}
-                    >
-                      {appr.status}
-                    </span>
-                    <span className="text-[10px] text-slate-500">Task: {appr.task_id}</span>
+                <div className="flex items-center justify-between pb-3 border-b border-[rgba(0,229,255,0.12)]">
+                  <div className="flex items-center gap-3">
+                    <StatusBadge status={appr.status} pulse={isPending} />
+                    <span className="font-mono text-xs font-bold text-[#00E5FF]">{appr.approval_id}</span>
+                    <span className="text-xs text-[#8496AA] font-mono">({appr.action_id})</span>
                   </div>
-                  <div className="text-[10px] text-slate-500">
-                    Expires: {new Date(appr.expires_at).toLocaleTimeString()}
+                  <div className="flex items-center space-x-3 text-[11px] font-mono text-[#8496AA]">
+                    <span>Created: {new Date(appr.created_at).toLocaleTimeString()}</span>
+                    <span>Expires: {new Date(appr.expires_at).toLocaleTimeString()}</span>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px]">
-                  <div className="p-3 bg-black/40 rounded-lg border border-[#183228] space-y-1.5">
-                    <span className="text-slate-400 font-bold block">Proposed Action Parameters:</span>
-                    <div className="text-slate-300 font-mono text-[10px] break-all bg-black/60 p-2 rounded">
-                      {JSON.stringify(appr.parameters, null, 2)}
-                    </div>
-                    <div className="text-slate-400">
-                      Destination: <span className="text-amber-300">{appr.destination || 'N/A'}</span>
-                    </div>
+                <div className="text-xs text-[#E6F1FF] font-sans font-medium bg-[rgba(7,17,31,0.50)] p-3.5 rounded-xl border border-[rgba(0,229,255,0.10)]">
+                  <span className="text-[#FFB020] font-mono font-bold mr-2">[SUPERVISOR CHECK REQUIRED]:</span>
+                  {appr.risk_summary || 'Sensitive outbound operation requires explicit compliance approval.'}
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs font-mono">
+                  <div className="p-3 bg-[rgba(13,29,47,0.70)] rounded-xl border border-[rgba(0,229,255,0.10)] space-y-1">
+                    <span className="text-[10px] text-[#8496AA] uppercase block">TARGET RESOURCE & DESTINATION</span>
+                    <div className="text-[#E6F1FF] truncate">Resource: {appr.target_resource || 'N/A'}</div>
+                    <div className="text-[#38BDF8] truncate">Destination: {appr.destination || 'N/A'}</div>
                   </div>
 
-                  <div className="p-3 bg-black/40 rounded-lg border border-[#183228] space-y-2">
-                    <span className="text-slate-400 font-bold block">Security Assessment:</span>
-                    <div className="text-slate-300 text-xs">{appr.risk_summary || 'Standard elevated approval required.'}</div>
-                    <div className="text-[10px] text-slate-500 font-mono">
-                      Action Fingerprint: {appr.action_fingerprint.slice(0, 24)}...
+                  <div className="p-3 bg-[rgba(13,29,47,0.70)] rounded-xl border border-[rgba(0,229,255,0.10)] space-y-1">
+                    <span className="text-[10px] text-[#8496AA] uppercase block">CRYPTOGRAPHIC ACTION BINDING</span>
+                    <div className="text-[#A7B8CC] text-[10px] truncate">
+                      Fingerprint: {appr.action_fingerprint ? `${appr.action_fingerprint.slice(0, 30)}...` : 'N/A'}
                     </div>
-                    {appr.signature && (
-                      <div className="p-2 bg-emerald-950/30 border border-emerald-500/30 rounded text-[10px] text-emerald-300 flex items-center gap-1.5">
-                        <Key className="w-3.5 h-3.5 shrink-0" />
-                        <span>HMAC Signature: {appr.signature.slice(0, 32)}...</span>
-                      </div>
-                    )}
+                    <div className="text-[#00D4A6] text-[10px] truncate">
+                      HMAC Signature: {appr.signature ? `${appr.signature.slice(0, 30)}...` : 'PENDING APPROVAL SIGNATURE'}
+                    </div>
                   </div>
                 </div>
 
                 {isPending && (
-                  <div className="pt-2 flex items-center justify-between gap-3">
+                  <div className="pt-2 flex flex-col sm:flex-row items-center justify-between gap-3 border-t border-[rgba(0,229,255,0.10)]">
                     <input
                       type="text"
                       value={justification}
                       onChange={(e) => setJustification(e.target.value)}
                       placeholder="Enter supervisor justification..."
-                      className="flex-1 bg-black/60 border border-[#183228] rounded px-3 py-1.5 text-slate-200 text-xs"
+                      className="w-full sm:flex-1 bg-[rgba(13,29,47,0.80)] border border-[rgba(0,229,255,0.18)] rounded-xl px-3 py-2 text-xs font-mono text-[#E6F1FF] focus:outline-none focus:border-[#00E5FF]"
                     />
-                    <div className="flex items-center gap-2">
-                      <button
+                    <div className="flex items-center space-x-2 shrink-0">
+                      <ActionButton
+                        variant="teal"
+                        icon={Check}
                         onClick={() => handleDecision(appr.approval_id, true)}
-                        className="flex items-center gap-1 px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-black font-semibold rounded transition text-xs"
                       >
-                        <CheckCircle2 className="w-3.5 h-3.5" /> Approve & Sign
-                      </button>
-                      <button
+                        Authorize Action
+                      </ActionButton>
+                      <ActionButton
+                        variant="danger"
+                        icon={X}
                         onClick={() => handleDecision(appr.approval_id, false)}
-                        className="flex items-center gap-1 px-4 py-1.5 bg-red-600/30 hover:bg-red-600/50 text-red-200 border border-red-500/50 rounded transition text-xs"
                       >
-                        <XCircle className="w-3.5 h-3.5" /> Reject
-                      </button>
+                        Reject
+                      </ActionButton>
                     </div>
                   </div>
                 )}
-              </div>
+              </GlassPanel>
             );
           })
         )}

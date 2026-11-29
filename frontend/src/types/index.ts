@@ -81,6 +81,7 @@ export interface ContentFindingDetail {
   location?: string;
   description: string;
   matched_snippet?: string;
+  raw_snippet?: string;
 }
 
 export interface IngestResponse {
@@ -122,6 +123,7 @@ export interface SimulationMetrics {
   gateway_coverage_pct: number;
   approval_integrity_pct: number;
   audit_completeness_pct: number;
+  sample_sizes?: Record<string, any>;
 }
 
 export interface RegisteredTool {

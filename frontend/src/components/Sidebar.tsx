@@ -1,8 +1,8 @@
-﻿import React from 'react';
+import React from 'react';
 import {
   ShieldAlert, Activity, FileCheck, SearchCode, Scale, UserCheck,
   GitFork, Network, PlayCircle, Wrench, AlertTriangle, FileText,
-  Shield, Terminal, Cpu
+  Shield, Cpu
 } from 'lucide-react';
 
 interface SidebarProps {
@@ -49,7 +49,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <aside className="w-72 bg-[rgba(11,25,41,0.85)] backdrop-blur-2xl border-r border-[rgba(0,229,255,0.18)] flex flex-col h-screen select-none z-30 shadow-[4px_0_24px_rgba(0,0,0,0.5)]">
-      {/* Brand Header */}
       <div className="p-5 border-b border-[rgba(0,229,255,0.14)] bg-gradient-to-b from-[rgba(0,229,255,0.06)] to-transparent">
         <div className="flex items-center space-x-3">
           <div className="w-9 h-9 rounded-xl bg-[rgba(0,229,255,0.12)] border border-[rgba(0,229,255,0.40)] flex items-center justify-center text-[#00E5FF] shadow-[0_0_16px_rgba(0,229,255,0.25)]">
@@ -66,7 +65,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
       </div>
 
-      {/* Navigation Links */}
       <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1.5">
         <div className="px-3 pb-2 text-[10px] font-mono uppercase tracking-wider text-[#8496AA]">
           Enforcement Workstation
@@ -78,17 +76,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <button
               key={item.id}
               onClick={() => setActiveTab(item.id)}
-              className={w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-medium transition-all duration-200 group }
+              className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-medium transition-all duration-200 group ${
+                isActive
+                  ? 'bg-[rgba(0,229,255,0.12)] text-[#00E5FF] border border-[rgba(0,229,255,0.35)] shadow-[0_0_15px_rgba(0,229,255,0.15)] font-semibold'
+                  : 'text-[#A7B8CC] hover:text-[#E6F1FF] hover:bg-[rgba(0,229,255,0.06)] border border-transparent'
+              }`}
             >
               <div className="flex items-center space-x-3 truncate">
                 <Icon
-                  className={w-4 h-4 flex-shrink-0 transition-colors }
+                  className={`w-4 h-4 flex-shrink-0 transition-colors ${
+                    isActive ? 'text-[#00E5FF]' : 'text-[#8496AA] group-hover:text-[#38BDF8]'
+                  }`}
                 />
                 <span className="truncate">{item.label}</span>
               </div>
               <div className="flex items-center space-x-1.5">
                 {item.badge !== undefined && (
-                  <span className={	ext-[10px] font-mono px-1.5 py-0.5 rounded-full font-bold }>
+                  <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded-full font-bold ${item.badgeColor}`}>
                     {item.badge}
                   </span>
                 )}
@@ -101,7 +105,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
         })}
       </nav>
 
-      {/* Footer System Status */}
       <div className="p-4 border-t border-[rgba(0,229,255,0.14)] bg-[rgba(7,17,31,0.6)]">
         <div className="flex items-center justify-between text-[11px] font-mono text-[#8496AA]">
           <div className="flex items-center space-x-2">

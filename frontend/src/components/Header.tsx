@@ -1,5 +1,5 @@
-﻿import React, { useState } from 'react';
-import { ShieldCheck, Play, Power, AlertOctagon, CheckCircle2, Search, Bell, Shield, User } from 'lucide-react';
+import React, { useState } from 'react';
+import { Play, Power, Search, User } from 'lucide-react';
 import { api } from '../services/api';
 
 interface HeaderProps {
@@ -31,7 +31,6 @@ export const Header: React.FC<HeaderProps> = ({ currentTabName, onRunDemo, isRun
 
   return (
     <header className="h-16 border-b border-[rgba(0,229,255,0.16)] bg-[rgba(11,25,41,0.80)] backdrop-blur-2xl px-8 flex items-center justify-between sticky top-0 z-20 shadow-[0_4px_20px_rgba(0,0,0,0.3)]">
-      {/* Title & Subtitle */}
       <div className="flex items-center space-x-4">
         <div>
           <div className="flex items-center space-x-2.5">
@@ -46,7 +45,6 @@ export const Header: React.FC<HeaderProps> = ({ currentTabName, onRunDemo, isRun
         </div>
       </div>
 
-      {/* Center Search Field */}
       <div className="hidden md:flex items-center relative w-72">
         <Search className="w-3.5 h-3.5 text-[#8496AA] absolute left-3 pointer-events-none" />
         <input
@@ -56,7 +54,6 @@ export const Header: React.FC<HeaderProps> = ({ currentTabName, onRunDemo, isRun
         />
       </div>
 
-      {/* Right Controls */}
       <div className="flex items-center space-x-3.5">
         {sessionMsg && (
           <span className="text-xs font-mono text-[#FFB020] animate-pulse bg-[rgba(16,36,58,0.85)] px-3 py-1 rounded-xl border border-[#FFB020]/40 shadow-[0_0_15px_rgba(255,176,32,0.2)]">
@@ -64,7 +61,6 @@ export const Header: React.FC<HeaderProps> = ({ currentTabName, onRunDemo, isRun
           </span>
         )}
 
-        {/* Live 3-Min Demo Trigger */}
         <button
           onClick={onRunDemo}
           disabled={isRunningDemo}
@@ -74,17 +70,19 @@ export const Header: React.FC<HeaderProps> = ({ currentTabName, onRunDemo, isRun
           <span>{isRunningDemo ? 'Running Live Demo...' : 'Run 3-Min Demo'}</span>
         </button>
 
-        {/* Emergency Kill-Switch Toggle */}
         <button
           onClick={toggleSessionFreeze}
-          className={lex items-center space-x-2 px-3.5 py-1.5 rounded-xl text-xs font-mono font-semibold border transition duration-200 }
+          className={`flex items-center space-x-2 px-3.5 py-1.5 rounded-xl text-xs font-mono font-semibold border transition duration-200 ${
+            isFrozen
+              ? 'bg-[#FF3B55]/20 text-[#FF3B55] border-[#FF3B55] shadow-[0_0_18px_rgba(255,59,85,0.35)] animate-pulse'
+              : 'bg-[rgba(16,36,58,0.70)] text-[#A7B8CC] border-[rgba(0,229,255,0.18)] hover:border-[#FF3B55]/50 hover:text-[#FF3B55]'
+          }`}
           title="Emergency Session Freeze: Instantly blocks all agent tool execution"
         >
           <Power className="w-3.5 h-3.5 text-[#FF3B55]" />
           <span>{isFrozen ? 'KILL-SWITCH ENGAGED' : 'Kill-Switch'}</span>
         </button>
 
-        {/* User Profile Chip */}
         <div className="flex items-center space-x-2 pl-2 border-l border-[rgba(0,229,255,0.14)]">
           <div className="w-8 h-8 rounded-full bg-[rgba(0,229,255,0.10)] border border-[rgba(0,229,255,0.30)] flex items-center justify-center text-[#00E5FF]">
             <User className="w-4 h-4" />

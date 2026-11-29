@@ -356,6 +356,7 @@ def ingest_content(req: IngestContentRequest, db: Session = Depends(get_db)):
 
     return IngestContentResponse(
         content_id=content_id,
+        source_name=req.source_name,
         fingerprint=fp,
         trust_classification=req.trust_classification,
         findings_count=len(findings),

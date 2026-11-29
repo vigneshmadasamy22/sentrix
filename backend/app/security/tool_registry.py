@@ -95,18 +95,25 @@ class ToolRegistry:
 
         return True, None
 
-    def quarantine_tool(self, tool_id: str, reason: str):
+    def quarantine_tool(self, tool_id: str, reason: str) -> Tuple[bool, Optional[str]]:
         self._quarantine[tool_id] = reason
         if tool_id in self._tools:
             self._tools[tool_id]["quarantined"] = True
+            return True, None
+        return False, f"Tool '{tool_id}' not registered."
 
-    def release_quarantine(self, tool_id: str):
+    def release_quarantine(self, tool_id: str) -> Tuple[bool, Optional[str]]:
         if tool_id in self._quarantine:
             del self._quarantine[tool_id]
         if tool_id in self._tools:
             self._tools[tool_id]["quarantined"] = False
+            return True, None
+        return False, f"Tool '{tool_id}' not registered."
 
     def get_all_tools(self) -> List[Dict[str, Any]]:
+        return list(self._tools.values())
+
+    def list_tools(self) -> List[Dict[str, Any]]:
         return list(self._tools.values())
 
 

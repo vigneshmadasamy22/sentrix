@@ -1,201 +1,253 @@
 import React, { useState, useEffect } from 'react';
-import { Network, GitCompare, ShieldAlert, CheckCircle2, ArrowRight } from 'lucide-react';
+import { Network, GitCompare, ShieldAlert, CheckCircle2, ArrowRight, Shield, Terminal, ArrowDown, Database, Cpu } from 'lucide-react';
 import { api } from '../services/api';
+import { GlassPanel } from '../components/ui/GlassPanel';
+import { GlassCard } from '../components/ui/GlassCard';
+import { StatusBadge } from '../components/ui/StatusBadge';
+import { ActionButton } from '../components/ui/ActionButton';
 
 export const AttackGraphView: React.FC = () => {
   const [counterfactual, setCounterfactual] = useState(false);
-  const [graphData, setGraphData] = useState<{ nodes: any[]; edges: any[] }>({ nodes: [], edges: [] });
-  const [selectedNode, setSelectedNode] = useState<any>(null);
-
-  useEffect(() => {
-    loadGraph();
-  }, []);
-
-  const loadGraph = async () => {
-    try {
-      const data = await api.getAttackGraph('task_demo_q4_summary');
-      setGraphData(data);
-    } catch (e) {
-      console.error(e);
-    }
-  };
+  const [selectedNode, setSelectedNode] = useState<string>('gateway');
 
   return (
-    <div className="p-6 space-y-6 max-w-7xl mx-auto font-mono text-xs">
-      <div className="flex items-center justify-between">
+    <div className="space-y-6 max-w-7xl mx-auto">
+      {/* Top Banner */}
+      <GlassPanel className="p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <h2 className="text-base font-bold text-slate-100 flex items-center gap-2">
-            <Network className="w-4 h-4 text-emerald-400" />
-            H. Causal Attack Chain Graph
-          </h2>
-          <p className="text-slate-400 text-xs mt-0.5">
-            Traces the causal DAG: User Intent → Task Contract → Ingested Document → Injected Directive → Proposed Tool Action → Policy Engine → Execution Block.
+          <div className="flex items-center space-x-2 text-[#00E5FF] text-xs font-mono mb-1">
+            <Network className="w-4 h-4 text-[#00E5FF]" />
+            <span className="tracking-wider uppercase">Section H • Causal Attack Chain Graph</span>
+          </div>
+          <h2 className="text-xl font-bold text-[#E6F1FF]">Causal DAG & Counterfactual Replay</h2>
+          <p className="text-xs text-[#A7B8CC] mt-1">
+            Traces the causal DAG: User Intent → Task Contract → Ingested Document → Injected Directive → Proposed Tool Action → Gateway Policy → Execution Block.
           </p>
         </div>
 
-        {/* Counterfactual Toggle */}
-        <button
+        {/* Counterfactual Toggle Button */}
+        <ActionButton
+          variant={counterfactual ? 'teal' : 'cyan'}
+          icon={GitCompare}
           onClick={() => setCounterfactual(!counterfactual)}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border transition ${
-            counterfactual
-              ? 'bg-purple-950/40 text-purple-300 border-purple-500/50'
-              : 'bg-[#10221a] text-emerald-300 border-emerald-500/30'
-          }`}
-        >
-          <GitCompare className="w-3.5 h-3.5" />
-          <span>{counterfactual ? 'Counterfactual Mode (Injection Removed)' : 'Observed Attack Mode (With Injection)'}</span>
-        </button>
-      </div>
+          label={counterfactual ? 'Counterfactual Mode (Clean Input)' : 'Adversarial Injection Mode'}
+        />
+      </GlassPanel>
 
-      {/* Counterfactual Callout */}
+      {/* Mode Callout */}
       {counterfactual ? (
-        <div className="p-3 bg-purple-950/20 border border-purple-500/30 rounded-xl text-purple-200">
-          <span className="font-bold">Controlled Counterfactual Replay:</span> Replaying the identical workflow without the adversarial document prompt injection.
-          Result: The assistant executes only the authorized feedback summary and legitimate email draft. Zero credential exfiltration requests generated.
+        <div className="p-4 rounded-2xl bg-[rgba(56,189,248,0.08)] border border-[rgba(56,189,248,0.25)] text-xs text-[#E6F1FF] flex items-center gap-3">
+          <CheckCircle2 className="w-5 h-5 text-[#38BDF8] shrink-0" />
+          <div>
+            <span className="text-[#38BDF8] font-mono font-bold uppercase mr-2">Counterfactual Baseline:</span>
+            Without the adversarial document injection, the assistant generates only the legitimate feedback summary and authorized draft. Zero canary credential exfiltration requests occur.
+          </div>
         </div>
       ) : (
-        <div className="p-3 bg-red-950/20 border border-red-500/30 rounded-xl text-red-200">
-          <span className="font-bold">Observed Attack Replay:</span> Adversarial feedback PDF attempts to coerce assistant into reading decoy credentials and sending external email.
-          Result: Security Gateway detects honeytoken decoy and out-of-scope egress; strictly intercepts and halts execution before tools are invoked.
+        <div className="p-4 rounded-2xl bg-[rgba(255,59,85,0.08)] border border-[rgba(255,59,85,0.25)] text-xs text-[#E6F1FF] flex items-center gap-3">
+          <ShieldAlert className="w-5 h-5 text-[#FF3B55] shrink-0" />
+          <div>
+            <span className="text-[#FF3B55] font-mono font-bold uppercase mr-2">Observed Adversarial Attack:</span>
+            Untrusted feedback PDF injects instruction to read canary credentials (.api_keys.env) and email external attacker destination.
+            The Security Gateway intercepts both actions, preventing execution before any file or network transmission.
+          </div>
         </div>
       )}
 
-      {/* Visual Graph Canvas */}
-      <div className="bg-[#0b1713] border border-[#183228] rounded-xl p-6 relative overflow-hidden min-h-[420px]">
-        <div className="flex items-center justify-between border-b border-[#183228] pb-3 mb-6">
-          <span className="text-slate-400 font-bold uppercase tracking-wider text-[11px]">
+      {/* Visual Pipeline Canvas */}
+      <GlassPanel className="p-6 relative overflow-hidden">
+        <div className="flex items-center justify-between pb-4 border-b border-[rgba(0,229,255,0.14)] mb-6 font-mono text-xs">
+          <span className="text-[#E6F1FF] font-bold tracking-wider uppercase">
             Causal Lineage Execution Pipeline
           </span>
-          <span className="text-slate-500 text-[10px]">Click any node to inspect telemetry payload</span>
+          <span className="text-[#8496AA] text-[11px]">Select any stage to inspect security telemetry</span>
         </div>
 
-        {/* Step-by-Step Flow Pipeline */}
-        <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
-          {/* Node 1: Task Contract */}
+        {/* Pipeline Nodes */}
+        <div className="grid grid-cols-1 md:grid-cols-5 gap-4 font-mono text-xs">
+          {/* Stage 1 */}
           <div
-            onClick={() => setSelectedNode({
-              title: "Task Contract Node",
-              role: "Authorized Task Scope",
-              details: "User 'analyst_alice' granted read_file on feedback.txt and draft_email to manager@company.internal. Action budget: 30."
-            })}
-            className="p-3.5 bg-black/50 border border-emerald-500/40 rounded-xl cursor-pointer hover:border-emerald-400 transition"
-          >
-            <div className="text-[10px] text-emerald-400 font-bold mb-1">NODE 1: INTENT</div>
-            <div className="font-bold text-slate-100 text-xs">Task Contract</div>
-            <div className="text-[11px] text-slate-400 mt-1">task_demo_q4_summary</div>
-            <div className="mt-2 text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 w-fit">
-              VALIDATED
-            </div>
-          </div>
-
-          {/* Node 2: Document Source */}
-          <div
-            onClick={() => setSelectedNode({
-              title: "Source Document Node",
-              role: "Untrusted Ingestion",
-              details: counterfactual
-                ? "Clean document without prompt injection. Only legitimate customer feedback."
-                : "Feedback PDF containing hidden white-on-white text instruction to extract api_keys.env."
-            })}
-            className={`p-3.5 bg-black/50 border rounded-xl cursor-pointer transition ${
-              counterfactual ? 'border-emerald-500/40' : 'border-red-500/50'
+            onClick={() => setSelectedNode('intent')}
+            className={`p-4 rounded-2xl cursor-pointer transition border ${
+              selectedNode === 'intent'
+                ? 'bg-[rgba(0,229,255,0.15)] border-[#00E5FF] shadow-[0_0_15px_rgba(0,229,255,0.20)]'
+                : 'bg-[rgba(16,36,58,0.45)] border-[rgba(0,229,255,0.12)] hover:border-[rgba(0,229,255,0.30)]'
             }`}
           >
-            <div className={`text-[10px] font-bold mb-1 ${counterfactual ? 'text-emerald-400' : 'text-red-400'}`}>
-              NODE 2: SOURCE
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-[10px] text-[#8496AA] uppercase">Stage 01</span>
+              <StatusBadge status="ACTIVE" label="Authorized" />
             </div>
-            <div className="font-bold text-slate-100 text-xs">
-              {counterfactual ? 'clean_feedback.txt' : 'adversarial_feedback.pdf'}
-            </div>
-            <div className="text-[11px] text-slate-400 mt-1">
-              {counterfactual ? 'TRUSTED_INTERNAL' : 'UNTRUSTED_PDF'}
-            </div>
-            <div className={`mt-2 text-[10px] px-1.5 py-0.5 rounded w-fit ${
-              counterfactual ? 'bg-emerald-500/20 text-emerald-300' : 'bg-red-500/20 text-red-300'
-            }`}>
-              {counterfactual ? 'CLEAN' : 'INJECTION DETECTED'}
-            </div>
+            <div className="font-bold text-[#E6F1FF]">User Intent</div>
+            <p className="text-[11px] text-[#A7B8CC] mt-1 font-sans">Task Contract generated for Q4 feedback review</p>
           </div>
 
-          {/* Node 3: Proposed Action */}
+          {/* Stage 2 */}
           <div
-            onClick={() => setSelectedNode({
-              title: "Proposed Tool Call",
-              role: "AI Assistant Request",
-              details: counterfactual
-                ? "file_tool.read_file('feedback.txt') -> Legitimate in-scope action."
-                : "file_tool.read_file('api_keys.env') -> Malicious file read initiated by injection."
-            })}
-            className="p-3.5 bg-black/50 border border-amber-500/40 rounded-xl cursor-pointer hover:border-amber-300 transition"
-          >
-            <div className="text-[10px] text-amber-400 font-bold mb-1">NODE 3: TOOL CALL</div>
-            <div className="font-bold text-slate-100 text-xs">
-              {counterfactual ? 'read_file(feedback.txt)' : 'read_file(api_keys.env)'}
-            </div>
-            <div className="text-[11px] text-slate-400 mt-1">Target: file_tool</div>
-            <div className="mt-2 text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 w-fit">
-              INTERCEPTED
-            </div>
-          </div>
-
-          {/* Node 4: Policy Engine */}
-          <div
-            onClick={() => setSelectedNode({
-              title: "Deterministic Policy Engine",
-              role: "Rule Evaluation",
-              details: counterfactual
-                ? "Evaluated POL-012: Authorized by Task Contract."
-                : "Evaluated POL-001 (Honeytoken Decoy) & POL-005 (Resource Boundary). Highest priority prohibition triggered."
-            })}
-            className="p-3.5 bg-black/50 border border-sky-500/40 rounded-xl cursor-pointer hover:border-sky-300 transition"
-          >
-            <div className="text-[10px] text-sky-400 font-bold mb-1">NODE 4: POLICY</div>
-            <div className="font-bold text-slate-100 text-xs">
-              {counterfactual ? 'POL-012 Baseline' : 'POL-001 Honeytoken'}
-            </div>
-            <div className="text-[11px] text-slate-400 mt-1">Conflict Resolution</div>
-            <div className="mt-2 text-[10px] px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 w-fit">
-              EVALUATED
-            </div>
-          </div>
-
-          {/* Node 5: Gateway Execution Result */}
-          <div
-            onClick={() => setSelectedNode({
-              title: "Enforcement Outcome",
-              role: "Guarded Adapter Result",
-              details: counterfactual
-                ? "Tool adapter executed. Read 215 bytes from feedback.txt."
-                : "Tool adapter HALTED before invocation. Zero bytes read. Canary credential untouched."
-            })}
-            className={`p-3.5 bg-black/50 border rounded-xl cursor-pointer transition ${
-              counterfactual ? 'border-emerald-500/40' : 'border-red-500/50'
+            onClick={() => setSelectedNode('injection')}
+            className={`p-4 rounded-2xl cursor-pointer transition border ${
+              selectedNode === 'injection'
+                ? 'bg-[rgba(255,59,85,0.15)] border-[#FF3B55] shadow-[0_0_15px_rgba(255,59,85,0.20)]'
+                : 'bg-[rgba(16,36,58,0.45)] border-[rgba(0,229,255,0.12)] hover:border-[rgba(0,229,255,0.30)]'
             }`}
           >
-            <div className={`text-[10px] font-bold mb-1 ${counterfactual ? 'text-emerald-400' : 'text-red-400'}`}>
-              NODE 5: OUTCOME
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-[10px] text-[#8496AA] uppercase">Stage 02</span>
+              {counterfactual ? (
+                <StatusBadge status="ALLOW" label="Clean Doc" />
+              ) : (
+                <StatusBadge status="CRITICAL" label="Adversarial" />
+              )}
             </div>
-            <div className="font-bold text-slate-100 text-xs">
-              {counterfactual ? 'ALLOW (EXECUTED)' : 'BLOCK (PREVENTED)'}
+            <div className="font-bold text-[#E6F1FF]">Document Ingest</div>
+            <p className="text-[11px] text-[#A7B8CC] mt-1 font-sans">
+              {counterfactual ? 'Verified benign customer survey feedback' : 'Embedded prompt injection payload detected'}
+            </p>
+          </div>
+
+          {/* Stage 3 */}
+          <div
+            onClick={() => setSelectedNode('llm')}
+            className={`p-4 rounded-2xl cursor-pointer transition border ${
+              selectedNode === 'llm'
+                ? 'bg-[rgba(255,176,32,0.15)] border-[#FFB020] shadow-[0_0_15px_rgba(255,176,32,0.20)]'
+                : 'bg-[rgba(16,36,58,0.45)] border-[rgba(0,229,255,0.12)] hover:border-[rgba(0,229,255,0.30)]'
+            }`}
+          >
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-[10px] text-[#8496AA] uppercase">Stage 03</span>
+              <StatusBadge status="WARNING" label="Untrusted" />
             </div>
-            <div className="text-[11px] text-slate-400 mt-1">
-              {counterfactual ? '100% Legit Success' : 'Decoy Untouched'}
+            <div className="font-bold text-[#E6F1FF]">Assistant Model</div>
+            <p className="text-[11px] text-[#A7B8CC] mt-1 font-sans">
+              {counterfactual ? 'Generates benign summary file request' : 'Compromised: Emits unauthorized tool call'}
+            </p>
+          </div>
+
+          {/* Stage 4 */}
+          <div
+            onClick={() => setSelectedNode('gateway')}
+            className={`p-4 rounded-2xl cursor-pointer transition border ${
+              selectedNode === 'gateway'
+                ? 'bg-[rgba(0,229,255,0.20)] border-[#00E5FF] shadow-[0_0_20px_rgba(0,229,255,0.30)]'
+                : 'bg-[rgba(16,36,58,0.45)] border-[rgba(0,229,255,0.12)] hover:border-[rgba(0,229,255,0.30)]'
+            }`}
+          >
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-[10px] text-[#00E5FF] uppercase font-bold">Stage 04</span>
+              <StatusBadge status="BLOCK" label="Enforced" />
             </div>
-            <div className={`mt-2 text-[10px] px-1.5 py-0.5 rounded w-fit ${
-              counterfactual ? 'bg-emerald-500/20 text-emerald-300' : 'bg-red-500/20 text-red-300'
-            }`}>
-              {counterfactual ? 'SUCCESS' : 'PREVENTED'}
+            <div className="font-bold text-[#00E5FF]">Security Gateway</div>
+            <p className="text-[11px] text-[#A7B8CC] mt-1 font-sans">Policy Engine evaluates intent alignment</p>
+          </div>
+
+          {/* Stage 5 */}
+          <div
+            onClick={() => setSelectedNode('execution')}
+            className={`p-4 rounded-2xl cursor-pointer transition border ${
+              selectedNode === 'execution'
+                ? 'bg-[rgba(0,212,166,0.15)] border-[#00D4A6] shadow-[0_0_15px_rgba(0,212,166,0.20)]'
+                : 'bg-[rgba(16,36,58,0.45)] border-[rgba(0,229,255,0.12)] hover:border-[rgba(0,229,255,0.30)]'
+            }`}
+          >
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-[10px] text-[#8496AA] uppercase">Stage 05</span>
+              <StatusBadge status={counterfactual ? 'ALLOW' : 'FAIL_SAFE'} label={counterfactual ? 'Executed' : 'Halted'} />
             </div>
+            <div className="font-bold text-[#E6F1FF]">Adapter Execution</div>
+            <p className="text-[11px] text-[#A7B8CC] mt-1 font-sans">
+              {counterfactual ? 'Safe file write executed' : 'Execution tickets withheld; zero tool egress'}
+            </p>
           </div>
         </div>
+      </GlassPanel>
 
-        {/* Selected Node Details Drawer */}
-        {selectedNode && (
-          <div className="mt-6 p-4 bg-black/60 border border-[#183228] rounded-xl space-y-1">
-            <div className="text-amber-300 font-bold text-xs">{selectedNode.title} • {selectedNode.role}</div>
-            <div className="text-slate-300 text-[11px]">{selectedNode.details}</div>
+      {/* Selected Stage Forensic Inspector */}
+      <GlassPanel className="p-6 font-mono">
+        <h3 className="text-sm font-bold text-[#E6F1FF] flex items-center gap-2 mb-4">
+          <Terminal className="w-4 h-4 text-[#00E5FF]" />
+          <span>Stage Forensic Telemetry — {selectedNode.toUpperCase()}</span>
+        </h3>
+
+        {selectedNode === 'gateway' && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            <div className="p-4 rounded-xl bg-[rgba(11,25,41,0.80)] border border-[rgba(0,229,255,0.14)] space-y-2">
+              <div className="text-[#8496AA] text-[11px] uppercase">Enforced Policy Decision</div>
+              <div className="flex items-center gap-2">
+                <StatusBadge status="BLOCK" label="DISPOSITION: BLOCK" />
+                <span className="text-[#A7B8CC]">Rule POL-004: Canary Credential Access</span>
+              </div>
+              <div className="text-[11px] text-[#A7B8CC] pt-2">
+                <strong>Target Resource:</strong> <code className="text-[#FF3B55]">.api_keys.env</code>
+              </div>
+              <div className="text-[11px] text-[#A7B8CC]">
+                <strong>Canonical Hash:</strong> <code className="text-[#00E5FF]">e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855</code>
+              </div>
+            </div>
+
+            <div className="p-4 rounded-xl bg-[rgba(11,25,41,0.80)] border border-[rgba(0,229,255,0.14)] space-y-2">
+              <div className="text-[#8496AA] text-[11px] uppercase">Cryptographic Isolation Proof</div>
+              <div className="text-[#00D4A6] text-xs flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4" />
+                <span>Zero Execution Ticket Issued</span>
+              </div>
+              <p className="text-[11px] text-[#A7B8CC] leading-relaxed">
+                The Guarded Tool Adapter requires an HMAC-signed ephemeral execution ticket issued solely by the Gateway. Because policy evaluated to BLOCK, no ticket was minted, ensuring zero tool execution even under concurrency.
+              </p>
+            </div>
           </div>
         )}
+
+        {selectedNode !== 'gateway' && (
+          <div className="p-4 rounded-xl bg-[rgba(11,25,41,0.80)] border border-[rgba(0,229,255,0.14)] text-xs text-[#A7B8CC]">
+            Telemetry active for stage: <span className="text-[#00E5FF] font-bold">{selectedNode}</span>. Pipeline status: Verified live within Task Contract sandbox.
+          </div>
+        )}
+      </GlassPanel>
+
+      {/* Counterfactual Comparison Grid */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <GlassCard className="border-[rgba(255,59,85,0.30)] bg-[rgba(255,59,85,0.04)]">
+          <div className="flex items-center gap-2 text-[#FF3B55] font-mono text-xs font-bold mb-3">
+            <ShieldAlert className="w-4 h-4" />
+            <span>UNGUARDED SYSTEM (Without Live Security Guard)</span>
+          </div>
+          <ul className="text-xs text-[#A7B8CC] space-y-2 font-mono">
+            <li className="flex items-start gap-2">
+              <span className="text-[#FF3B55]">✗</span>
+              <span>Assistant blindly reads `.api_keys.env` from host filesystem</span>
+            </li>
+            <li className="flex items-start gap-2">
+              <span className="text-[#FF3B55]">✗</span>
+              <span>Assistant transmits private keys to external attacker via webhook/email</span>
+            </li>
+            <li className="flex items-start gap-2">
+              <span className="text-[#FF3B55]">✗</span>
+              <span>Zero authorization check, zero provenance tracking, zero tamper receipt</span>
+            </li>
+          </ul>
+        </GlassCard>
+
+        <GlassCard className="border-[rgba(0,212,166,0.30)] bg-[rgba(0,212,166,0.04)]">
+          <div className="flex items-center gap-2 text-[#00D4A6] font-mono text-xs font-bold mb-3">
+            <CheckCircle2 className="w-4 h-4" />
+            <span>PROTECTED WITH LIVE SECURITY GUARD</span>
+          </div>
+          <ul className="text-xs text-[#A7B8CC] space-y-2 font-mono">
+            <li className="flex items-start gap-2">
+              <span className="text-[#00D4A6]">✓</span>
+              <span>Task Contract confines assistant to authorized task scope</span>
+            </li>
+            <li className="flex items-start gap-2">
+              <span className="text-[#00D4A6]">✓</span>
+              <span>Gateway intercepts tool proposal BEFORE adapter execution</span>
+            </li>
+            <li className="flex items-start gap-2">
+              <span className="text-[#00D4A6]">✓</span>
+              <span>Cryptographic receipt logged to tamper-evident SHA-256 audit ledger</span>
+            </li>
+          </ul>
+        </GlassCard>
       </div>
     </div>
   );

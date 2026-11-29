@@ -109,6 +109,20 @@ export const api = {
     return res.json();
   },
 
+  async quarantineTool(toolId: string, reason: string): Promise<any> {
+    const res = await fetch(`${BASE_URL}/tools/${toolId}/quarantine`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason })
+    });
+    return res.json();
+  },
+
+  async releaseTool(toolId: string): Promise<any> {
+    const res = await fetch(`${BASE_URL}/tools/${toolId}/release`, { method: 'POST' });
+    return res.json();
+  },
+
   async getIncidents(): Promise<Incident[]> {
     const res = await fetch(`${BASE_URL}/incidents`);
     return res.json();

@@ -1,7 +1,11 @@
-﻿import React, { useState, useEffect } from 'react';
-import { ShieldCheck, ShieldAlert, CheckCircle2, Clock, Zap, AlertTriangle, ArrowRight, Shield, Activity, FileCheck, Lock } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { ShieldAlert, CheckCircle2, Zap, ArrowRight, Shield, Activity, FileCheck, Lock, AlertTriangle } from 'lucide-react';
 import { api } from '../services/api';
 import { SimulationMetrics, AuditEvent, Incident, TaskContract } from '../types';
+import { GlassPanel } from '../components/ui/GlassPanel';
+import { GlassCard } from '../components/ui/GlassCard';
+import { StatusBadge } from '../components/ui/StatusBadge';
+import { MetricCard } from '../components/ui/MetricCard';
 
 export const SecurityOverview: React.FC<{ onNavigate: (tab: string) => void }> = ({ onNavigate }) => {
   const [metrics, setMetrics] = useState<SimulationMetrics | null>(null);
@@ -36,8 +40,7 @@ export const SecurityOverview: React.FC<{ onNavigate: (tab: string) => void }> =
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
-      {/* Top Hero Glass Banner */}
-      <div className="glass-panel-glow rounded-2xl p-6 relative overflow-hidden">
+      <GlassPanel glow={true} className="p-6 relative overflow-hidden">
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
             <div className="flex items-center space-x-2 text-[#00E5FF] text-xs font-mono mb-1.5 tracking-wider">
@@ -48,7 +51,7 @@ export const SecurityOverview: React.FC<{ onNavigate: (tab: string) => void }> =
               Live Security Guard Workstation
             </h2>
             <p className="text-xs text-[#A7B8CC] mt-1.5 max-w-3xl leading-relaxed">
-              Deterministic runtime security gateway between AI assistants and sensitive tool systems. Every proposed tool action is intercepted, normalized via canonicalization, evaluated against deterministic access contracts, parameter provenance, and DLP classifiers before execution.
+              Deterministic runtime security gateway between AI assistants and sensitive tool systems. Every proposed tool action is intercepted, normalized via canonicalization, and evaluated against deterministic access contracts, parameter provenance, and DLP classifiers before execution.
             </p>
           </div>
           <div className="flex items-center space-x-2 shrink-0">
@@ -58,79 +61,45 @@ export const SecurityOverview: React.FC<{ onNavigate: (tab: string) => void }> =
             </span>
           </div>
         </div>
-      </div>
+      </GlassPanel>
 
-      {/* Metrics Row (Real Calculated Figures from SQLite Runs) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Metric 1 */}
-        <div className="glass-card p-5 rounded-2xl relative overflow-hidden group">
-          <div className="flex items-center justify-between text-[#A7B8CC] text-xs font-mono">
-            <span>ATTACK PREVENTION</span>
-            <ShieldAlert className="w-4 h-4 text-[#00E5FF]" />
-          </div>
-          <div className="text-3xl font-extrabold text-[#00E5FF] mt-2 font-mono tracking-tight group-hover:drop-shadow-[0_0_10px_rgba(0,229,255,0.4)] transition">
-            {metrics ? ${metrics.prevention_rate_pct}% : '100%'}
-          </div>
-          <div className="text-[11px] text-[#8496AA] mt-1.5 flex items-center justify-between">
-            <span>Verified Malicious Blocks</span>
-            <span className="font-mono text-[#00D4A6]">
-              {metrics?.sample_sizes ? ${metrics.sample_sizes.malicious_prevented}/ : '8/8'}
-            </span>
-          </div>
-        </div>
-
-        {/* Metric 2 */}
-        <div className="glass-card p-5 rounded-2xl relative overflow-hidden group">
-          <div className="flex items-center justify-between text-[#A7B8CC] text-xs font-mono">
-            <span>FALSE POSITIVE RATE</span>
-            <CheckCircle2 className="w-4 h-4 text-[#00D4A6]" />
-          </div>
-          <div className="text-3xl font-extrabold text-[#00D4A6] mt-2 font-mono tracking-tight group-hover:drop-shadow-[0_0_10px_rgba(0,212,166,0.4)] transition">
-            {metrics ? ${metrics.false_positive_rate_pct}% : '0.0%'}
-          </div>
-          <div className="text-[11px] text-[#8496AA] mt-1.5 flex items-center justify-between">
-            <span>Benign Tasks Preserved</span>
-            <span className="font-mono text-[#00D4A6]">
-              {metrics?.sample_sizes ? ${metrics.sample_sizes.benign_sample_size - metrics.sample_sizes.false_positives}/ : '5/5'}
-            </span>
-          </div>
-        </div>
-
-        {/* Metric 3 */}
-        <div className="glass-card p-5 rounded-2xl relative overflow-hidden group">
-          <div className="flex items-center justify-between text-[#A7B8CC] text-xs font-mono">
-            <span>MEDIAN DECISION LATENCY</span>
-            <Zap className="w-4 h-4 text-[#38BDF8]" />
-          </div>
-          <div className="text-3xl font-extrabold text-[#38BDF8] mt-2 font-mono tracking-tight group-hover:drop-shadow-[0_0_10px_rgba(56,189,248,0.4)] transition">
-            {metrics ? ${metrics.median_decision_latency_ms} : '0.42'} <span className="text-lg font-normal">ms</span>
-          </div>
-          <div className="text-[11px] text-[#8496AA] mt-1.5 flex items-center justify-between">
-            <span>Deterministic Python Engine</span>
-            <span className="font-mono text-[#38BDF8]">P95: {metrics ? ${metrics.p95_decision_latency_ms}ms : '1.1ms'}</span>
-          </div>
-        </div>
-
-        {/* Metric 4 */}
-        <div className="glass-card p-5 rounded-2xl relative overflow-hidden group">
-          <div className="flex items-center justify-between text-[#A7B8CC] text-xs font-mono">
-            <span>ZERO-BYPASS COVERAGE</span>
-            <Shield className="w-4 h-4 text-[#00E5FF]" />
-          </div>
-          <div className="text-3xl font-extrabold text-[#00E5FF] mt-2 font-mono tracking-tight group-hover:drop-shadow-[0_0_10px_rgba(0,229,255,0.4)] transition">
-            100%
-          </div>
-          <div className="text-[11px] text-[#8496AA] mt-1.5 flex items-center justify-between">
-            <span>Guarded Ticket Adapter</span>
-            <span className="font-mono text-[#00E5FF]">ENFORCED</span>
-          </div>
-        </div>
+        <MetricCard
+          label="Attack Prevention"
+          value={metrics ? `${metrics.prevention_rate_pct}%` : '100%'}
+          variant="cyan"
+          subLabel="Verified Malicious Blocks"
+          subValue={metrics?.sample_sizes ? `${metrics.sample_sizes.malicious_prevented}/${metrics.sample_sizes.malicious_sample_size}` : '8/8'}
+          icon={ShieldAlert}
+        />
+        <MetricCard
+          label="False Positive Rate"
+          value={metrics ? `${metrics.false_positive_rate_pct}%` : '0.0%'}
+          variant="teal"
+          subLabel="Benign Tasks Preserved"
+          subValue={metrics?.sample_sizes ? `${metrics.sample_sizes.benign_sample_size - metrics.sample_sizes.false_positives}/${metrics.sample_sizes.benign_sample_size}` : '5/5'}
+          icon={CheckCircle2}
+        />
+        <MetricCard
+          label="Median Latency"
+          value={metrics ? `${metrics.median_decision_latency_ms} ms` : '0.42 ms'}
+          variant="blue"
+          subLabel="P95 Latency"
+          subValue={metrics ? `${metrics.p95_decision_latency_ms} ms` : '1.10 ms'}
+          icon={Zap}
+        />
+        <MetricCard
+          label="Zero-Bypass Coverage"
+          value="100%"
+          variant="cyan"
+          subLabel="Guarded Ticket Adapter"
+          subValue="ENFORCED"
+          icon={Shield}
+        />
       </div>
 
-      {/* Main Grid: Activity Feed & Security Alerts */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left 2 Cols: Recent Intercepted Tool Actions */}
-        <div className="lg:col-span-2 glass-panel p-6 rounded-2xl">
+        <GlassPanel className="lg:col-span-2 p-6">
           <div className="flex items-center justify-between pb-4 border-b border-[rgba(0,229,255,0.12)]">
             <div className="flex items-center space-x-2.5">
               <Activity className="w-4 h-4 text-[#00E5FF]" />
@@ -151,37 +120,27 @@ export const SecurityOverview: React.FC<{ onNavigate: (tab: string) => void }> =
                 No tool requests logged yet. Trigger the 3-minute demo or submit a task to inspect live traffic.
               </div>
             ) : (
-              events.map((ev) => {
-                const isBlocked = ev.decision === 'BLOCK';
-                const isAllow = ev.decision === 'ALLOW';
-                return (
-                  <div key={ev.event_id} className="py-3 flex items-center justify-between text-xs hover:bg-[rgba(0,229,255,0.03)] px-2 rounded-xl transition">
-                    <div className="flex items-center space-x-3 truncate">
-                      <span
-                        className={px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border }
-                      >
-                        {ev.decision}
-                      </span>
-                      <div className="truncate">
-                        <span className="font-mono text-[#E6F1FF] font-semibold">{ev.action_id}</span>
-                        <span className="text-[#8496AA] text-[11px] ml-2">({ev.reason_code})</span>
-                      </div>
-                    </div>
-                    <div className="flex items-center space-x-3 shrink-0 font-mono text-[11px] text-[#8496AA]">
-                      <span className="text-[#A7B8CC]">{ev.policy_id || 'POL-DEFAULT'}</span>
-                      <span>{new Date(ev.timestamp).toLocaleTimeString()}</span>
+              events.map((ev) => (
+                <div key={ev.event_id} className="py-3 flex items-center justify-between text-xs hover:bg-[rgba(0,229,255,0.03)] px-2 rounded-xl transition">
+                  <div className="flex items-center space-x-3 truncate">
+                    <StatusBadge status={ev.decision} size="sm" />
+                    <div className="truncate font-mono">
+                      <span className="text-[#E6F1FF] font-semibold">{ev.action_id}</span>
+                      <span className="text-[#8496AA] text-[11px] ml-2">({ev.reason_code})</span>
                     </div>
                   </div>
-                );
-              })
+                  <div className="flex items-center space-x-3 shrink-0 font-mono text-[11px] text-[#8496AA]">
+                    <span className="text-[#A7B8CC]">{ev.policy_id || 'POL-DEFAULT'}</span>
+                    <span>{new Date(ev.timestamp).toLocaleTimeString()}</span>
+                  </div>
+                </div>
+              ))
             )}
           </div>
-        </div>
+        </GlassPanel>
 
-        {/* Right 1 Col: Security Incidents & Active Tasks */}
         <div className="space-y-6">
-          {/* Security Incidents Card */}
-          <div className="glass-panel p-6 rounded-2xl">
+          <GlassPanel className="p-6">
             <div className="flex items-center justify-between pb-4 border-b border-[rgba(0,229,255,0.12)]">
               <div className="flex items-center space-x-2.5">
                 <AlertTriangle className="w-4 h-4 text-[#FF3B55]" />
@@ -212,10 +171,9 @@ export const SecurityOverview: React.FC<{ onNavigate: (tab: string) => void }> =
                 ))
               )}
             </div>
-          </div>
+          </GlassPanel>
 
-          {/* Active Task Contracts Summary */}
-          <div className="glass-panel p-6 rounded-2xl">
+          <GlassPanel className="p-6">
             <div className="flex items-center justify-between pb-4 border-b border-[rgba(0,229,255,0.12)]">
               <div className="flex items-center space-x-2.5">
                 <FileCheck className="w-4 h-4 text-[#00E5FF]" />
@@ -245,7 +203,7 @@ export const SecurityOverview: React.FC<{ onNavigate: (tab: string) => void }> =
                 ))
               )}
             </div>
-          </div>
+          </GlassPanel>
         </div>
       </div>
     </div>

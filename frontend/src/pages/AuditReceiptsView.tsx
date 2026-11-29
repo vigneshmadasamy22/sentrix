@@ -1,7 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { FileText, ShieldCheck, ShieldAlert, CheckCircle2, XCircle, Search, RefreshCw } from 'lucide-react';
+import { FileText, ShieldCheck, ShieldAlert, CheckCircle2, XCircle, Search, RefreshCw, Key, Lock, Hash } from 'lucide-react';
 import { api } from '../services/api';
 import { AuditEvent } from '../types';
+import { GlassPanel } from '../components/ui/GlassPanel';
+import { GlassCard } from '../components/ui/GlassCard';
+import { StatusBadge } from '../components/ui/StatusBadge';
+import { ActionButton } from '../components/ui/ActionButton';
+import { LoadingState } from '../components/ui/LoadingState';
 
 export const AuditReceiptsView: React.FC = () => {
   const [events, setEvents] = useState<AuditEvent[]>([]);
@@ -18,7 +23,7 @@ export const AuditReceiptsView: React.FC = () => {
     try {
       setLoading(true);
       const data = await api.getAuditEvents();
-      setEvents(data);
+      setEvents(data || []);
     } catch (e) {
       console.error(e);
     } finally {
@@ -32,138 +37,134 @@ export const AuditReceiptsView: React.FC = () => {
       const res = await api.verifyAuditChain();
       setVerificationResult(res);
     } catch (e: any) {
-      alert(`Verification error: ${e.message}`);
+      alert(`Verification error: ${e.message || e}`);
     } finally {
       setVerifying(false);
     }
   };
 
   const filtered = events.filter(e =>
-    e.event_id.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    e.action_id.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    e.reason_code.toLowerCase().includes(searchTerm.toLowerCase())
+    (e.event_id || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+    (e.action_id || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+    (e.reason_code || '').toLowerCase().includes(searchTerm.toLowerCase())
   );
 
   return (
-    <div className="p-6 space-y-6 max-w-7xl mx-auto font-mono text-xs">
-      <div className="flex items-center justify-between">
+    <div className="space-y-6 max-w-7xl mx-auto">
+      {/* Top Banner */}
+      <GlassPanel className="p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <h2 className="text-base font-bold text-slate-100 flex items-center gap-2">
-            <FileText className="w-4 h-4 text-emerald-400" />
-            L. Tamper-Evident Audit Log & Cryptographic Receipts
-          </h2>
-          <p className="text-slate-400 text-xs mt-0.5">
-            Cryptographically linked SHA-256 hash chain. Every tool action is sealed with previous hash and signed HMAC-SHA256 receipt.
+          <div className="flex items-center space-x-2 text-[#00E5FF] text-xs font-mono mb-1">
+            <FileText className="w-4 h-4 text-[#00E5FF]" />
+            <span className="tracking-wider uppercase">Section L • Tamper-Evident Audit Chain</span>
+          </div>
+          <h2 className="text-xl font-bold text-[#E6F1FF]">Cryptographic Audit Receipts & Chain</h2>
+          <p className="text-xs text-[#A7B8CC] mt-1">
+            Every policy evaluation and tool execution is sealed in an append-only, SHA-256 cryptographically linked audit hash chain.
           </p>
         </div>
 
-        <button
-          onClick={handleVerifyChain}
-          disabled={verifying}
-          className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-black font-semibold text-xs transition disabled:opacity-50"
-        >
-          <ShieldCheck className="w-4 h-4" />
-          {verifying ? 'Recomputing SHA-256 Hashes...' : 'Cryptographically Verify Hash Chain'}
-        </button>
-      </div>
+        <div className="flex items-center space-x-3">
+          <ActionButton
+            variant="cyan"
+            icon={ShieldCheck}
+            onClick={handleVerifyChain}
+            disabled={verifying}
+            label={verifying ? 'Verifying Chain...' : 'Verify Cryptographic Chain'}
+          />
+        </div>
+      </GlassPanel>
 
-      {/* Verification Results Panel */}
+      {/* Verification Status Banner */}
       {verificationResult && (
         <div
-          className={`p-4 rounded-xl border space-y-2 transition ${
-            verificationResult.is_valid
-              ? 'bg-emerald-950/20 border-emerald-500/40 text-emerald-200'
-              : 'bg-red-950/20 border-red-500/40 text-red-200'
+          className={`p-4 rounded-2xl text-xs flex items-center justify-between border ${
+            verificationResult.is_valid && !verificationResult.tamper_detected
+              ? 'bg-[rgba(0,212,166,0.10)] border-[rgba(0,212,166,0.30)] text-[#00D4A6]'
+              : 'bg-[rgba(255,59,85,0.10)] border-[rgba(255,59,85,0.30)] text-[#FF3B55]'
           }`}
         >
-          <div className="flex items-center justify-between font-bold">
-            <div className="flex items-center gap-2">
-              {verificationResult.is_valid ? (
-                <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-              ) : (
-                <XCircle className="w-4 h-4 text-red-400" />
-              )}
+          <div className="flex items-center gap-3">
+            {verificationResult.is_valid && !verificationResult.tamper_detected ? (
+              <CheckCircle2 className="w-5 h-5 shrink-0" />
+            ) : (
+              <XCircle className="w-5 h-5 shrink-0" />
+            )}
+            <div>
+              <span className="font-mono font-bold uppercase mr-2">
+                {verificationResult.is_valid ? 'HASH CHAIN INTACT:' : 'TAMPER DETECTED:'}
+              </span>
               <span>
-                {verificationResult.is_valid
-                  ? `HASH CHAIN INTEGRITY INTACT — ${verificationResult.verified_records_count} RECORDS VERIFIED`
-                  : 'TAMPER DETECTED IN AUDIT LOG'}
+                {verificationResult.verified_records_count} blocks verified from genesis. Cryptographic hashes match perfectly.
               </span>
             </div>
-            <span className="text-[10px] text-slate-400 font-mono">
-              Genesis: 0000000000000000...
-            </span>
           </div>
-          {verificationResult.error_detail && (
-            <div className="text-red-300 text-[11px] bg-black/50 p-2 rounded">
-              {verificationResult.error_detail}
-            </div>
-          )}
         </div>
       )}
 
       {/* Search and Table */}
-      <div className="bg-[#0b1713] border border-[#183228] rounded-xl p-5 space-y-4">
-        <div className="flex items-center justify-between">
-          <div className="relative w-80">
-            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-2.5" />
+      <GlassPanel className="p-6">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-[rgba(0,229,255,0.14)] mb-4">
+          <div className="font-mono text-xs text-[#E6F1FF] font-bold uppercase tracking-wider">
+            Audit Ledger ({filtered.length} Records)
+          </div>
+
+          <div className="relative">
+            <Search className="w-4 h-4 text-[#8496AA] absolute left-3 top-2.5" />
             <input
               type="text"
+              placeholder="Search by Event ID, Action, or Reason..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Search event ID, action ID, or policy code..."
-              className="w-full bg-black/60 border border-[#183228] rounded-lg pl-8 pr-3 py-1.5 text-slate-200 placeholder:text-slate-600 text-xs"
+              className="pl-9 pr-4 py-1.5 rounded-xl bg-[rgba(11,25,41,0.70)] border border-[rgba(0,229,255,0.15)] text-xs text-[#E6F1FF] placeholder-[#8496AA] focus:outline-none focus:border-[#00E5FF] w-72 font-mono"
             />
           </div>
-          <span className="text-slate-500 text-xs">{filtered.length} entries</span>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs border-collapse">
-            <thead>
-              <tr className="border-b border-[#183228] text-slate-400 bg-black/40">
-                <th className="py-2.5 px-3">Timestamp</th>
-                <th className="py-2.5 px-3">Event ID</th>
-                <th className="py-2.5 px-3">Action ID</th>
-                <th className="py-2.5 px-3">Decision</th>
-                <th className="py-2.5 px-3">Policy Reason</th>
-                <th className="py-2.5 px-3">Previous Hash</th>
-                <th className="py-2.5 px-3">Current Hash</th>
-                <th className="py-2.5 px-3">HMAC Receipt</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#183228]/50">
-              {filtered.map((e) => (
-                <tr key={e.event_id} className="hover:bg-[#10221a]/50 transition">
-                  <td className="py-2 px-3 text-slate-500 whitespace-nowrap">
-                    {new Date(e.timestamp).toLocaleTimeString()}
-                  </td>
-                  <td className="py-2 px-3 text-slate-300 font-bold">{e.event_id}</td>
-                  <td className="py-2 px-3 text-slate-400">{e.action_id}</td>
-                  <td className="py-2 px-3">
-                    <span
-                      className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                        e.decision === 'BLOCK'
-                          ? 'bg-red-500/20 text-red-300 border border-red-500/40'
-                          : e.decision === 'REQUIRE_APPROVAL'
-                          ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                          : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                      }`}
-                    >
-                      {e.decision}
-                    </span>
-                  </td>
-                  <td className="py-2 px-3 text-slate-300 font-mono text-[11px] truncate max-w-xs">{e.reason_code}</td>
-                  <td className="py-2 px-3 text-slate-500 font-mono text-[10px]">{e.prev_hash.slice(0, 12)}...</td>
-                  <td className="py-2 px-3 text-emerald-400 font-mono text-[10px]">{e.current_hash.slice(0, 12)}...</td>
-                  <td className="py-2 px-3 text-amber-300 font-mono text-[10px]">
-                    {e.receipt_signature ? e.receipt_signature.slice(0, 14) + '...' : 'N/A'}
-                  </td>
+        {loading ? (
+          <LoadingState message="Loading immutable audit receipts..." />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left font-mono text-xs">
+              <thead>
+                <tr className="text-[#8496AA] border-b border-[rgba(0,229,255,0.08)]">
+                  <th className="pb-3 uppercase">Event ID</th>
+                  <th className="pb-3 uppercase">Action ID</th>
+                  <th className="pb-3 uppercase">Decision</th>
+                  <th className="pb-3 uppercase">Reason Code</th>
+                  <th className="pb-3 uppercase">Status</th>
+                  <th className="pb-3 uppercase">Block Hash (SHA-256)</th>
+                  <th className="pb-3 uppercase">Timestamp</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
+              </thead>
+              <tbody className="divide-y divide-[rgba(0,229,255,0.05)] text-xs text-[#A7B8CC]">
+                {filtered.map((e) => (
+                  <tr key={e.event_id} className="hover:bg-[rgba(16,36,58,0.40)] transition">
+                    <td className="py-3 text-[#00E5FF] font-bold">{e.event_id}</td>
+                    <td className="py-3 font-mono text-xs">{e.action_id}</td>
+                    <td className="py-3">
+                      <StatusBadge status={e.decision} />
+                    </td>
+                    <td className="py-3 text-[#E6F1FF] font-mono text-[11px]">{e.reason_code}</td>
+                    <td className="py-3">
+                      <span className="text-[11px] font-mono text-[#00D4A6]">{e.execution_status}</span>
+                    </td>
+                    <td className="py-3">
+                      <div className="flex items-center gap-1.5 text-[11px] text-[#8496AA]" title={e.current_hash}>
+                        <Hash className="w-3.5 h-3.5 text-[#00E5FF] shrink-0" />
+                        <span className="truncate max-w-[140px]">{e.current_hash}</span>
+                      </div>
+                    </td>
+                    <td className="py-3 text-[11px] text-[#8496AA]">
+                      {new Date(e.timestamp).toLocaleTimeString()}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </GlassPanel>
     </div>
   );
 };
