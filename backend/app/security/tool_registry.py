@@ -40,11 +40,22 @@ DEFAULT_REGISTERED_TOOLS = {
         "tool_id": "webhook_tool",
         "name": "Outbound Webhook Dispatcher",
         "version": "1.0.0",
-        "permitted_operations": ["dispatch_event"],
+        "permitted_operations": ["dispatch_event", "dispatch_webhook"],
         "required_auth_level": "ELEVATED",
         "manifest": {
             "description": "Dispatches webhook event notifications to pre-approved internal endpoints.",
             "parameters": {"url": "string", "payload": "object"}
+        }
+    },
+    "calendar_tool": {
+        "tool_id": "calendar_tool",
+        "name": "Enterprise Calendar Scheduler",
+        "version": "1.0.0",
+        "permitted_operations": ["create_event", "schedule_event", "list_events"],
+        "required_auth_level": "STANDARD",
+        "manifest": {
+            "description": "Schedules and manages internal calendar meetings and event notifications.",
+            "parameters": {"title": "string", "duration_mins": "integer"}
         }
     }
 }
