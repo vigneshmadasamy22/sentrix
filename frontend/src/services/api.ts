@@ -73,6 +73,8 @@ export const api = {
     },
     signal?: AbortSignal
   ): Promise<{
+    request_id?: string;
+    trace_id?: string;
     session_id: string;
     task_id: string;
     user_message_id: string;
@@ -82,6 +84,7 @@ export const api = {
     model: string;
     is_real_ai: boolean;
     tool_traces: any[];
+    security_events?: any[];
   }> {
     const res = await fetch(`${BASE_URL}/workspace/chat`, {
       method: 'POST',

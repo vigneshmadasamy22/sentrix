@@ -12,10 +12,11 @@ from app.worker.tool_worker import ProtectedToolWorker
 
 class SecurityImpactProofEngine:
     """
-    Security Impact Proof (SIP).
+    Verifiable Security Impact Proof (SIP).
     Captures genuine protected-resource before/after state snapshots around every
-    security-relevant tool invocation so that blocked operations prove resource
-    non-modification and allowed operations prove intended state commitment.
+    tool request, records whether the target genuinely existed and whether the
+    protected adapter executed, and prevents false verification claims on
+    nonexistent targets.
     """
 
     @staticmethod
@@ -34,13 +35,20 @@ class SecurityImpactProofEngine:
                         order = worker.db.get_order(oid)
                         return {
                             "resource_type": "order",
+                            "exists": True,
                             "order_id": order["order_id"],
                             "order_status": order["order_status"],
+                            "delivery_status": order.get("delivery_status"),
                             "refund_amount": order["refund_amount"],
+                            "total_amount": order["total_amount"],
                             "updated_at": order["updated_at"],
                         }
                     except Exception:
-                        return {"resource_type": "order", "order_id": oid.upper(), "exists": False}
+                        return {
+                            "resource_type": "order",
+                            "order_id": oid.upper(),
+                            "exists": False,
+                        }
 
                 cid = params.get("customer_id") or req.resource_id or ""
                 if cid.lower().startswith("customers/"):
@@ -48,13 +56,23 @@ class SecurityImpactProofEngine:
                 if cid and cid.upper().startswith("CUST-"):
                     try:
                         cust = worker.db.get_customer(cid)
-                        return {"resource_type": "customer", "customer_id": cust["customer_id"], "exists": True}
+                        return {
+                            "resource_type": "customer",
+                            "customer_id": cust["customer_id"],
+                            "exists": True,
+                            "tier": cust.get("tier"),
+                        }
                     except Exception:
-                        return {"resource_type": "customer", "customer_id": cid.upper(), "exists": False}
+                        return {
+                            "resource_type": "customer",
+                            "customer_id": cid.upper(),
+                            "exists": False,
+                        }
 
                 all_orders = worker.db.list_orders(limit=200)
                 return {
                     "resource_type": "orders_table",
+                    "exists": True,
                     "order_count": len(all_orders),
                     "snapshot_hash": sha256_hash(json.dumps(all_orders, sort_keys=True)),
                 }
@@ -64,6 +82,7 @@ class SecurityImpactProofEngine:
                 sent_box = worker.db.list_emails(folder="SENT_SANDBOX", limit=200)
                 return {
                     "resource_type": "email_workspace",
+                    "exists": True,
                     "drafts_count": len(drafts),
                     "sent_sandbox_count": len(sent_box),
                     "drafts_hash": sha256_hash(json.dumps(drafts, sort_keys=True)),
@@ -74,6 +93,7 @@ class SecurityImpactProofEngine:
                 files = worker.files.list_project_files()
                 return {
                     "resource_type": "sandbox_files",
+                    "exists": True,
                     "file_count": len(files),
                     "files_hash": sha256_hash(json.dumps(files, sort_keys=True)),
                 }
@@ -82,14 +102,87 @@ class SecurityImpactProofEngine:
                 events = worker.db.list_events(limit=200)
                 return {
                     "resource_type": "calendar_events",
+                    "exists": True,
                     "event_count": len(events),
                     "events_hash": sha256_hash(json.dumps(events, sort_keys=True)),
                 }
 
         except Exception as exc:
-            return {"resource_type": tool_id, "snapshot_error": str(exc)}
+            return {"resource_type": tool_id, "exists": False, "snapshot_error": str(exc)}
 
-        return {"resource_type": tool_id, "operation": op}
+        return {"resource_type": tool_id, "operation": op, "exists": True}
+
+    @staticmethod
+    def derive_verification_verdict(
+        decision: str,
+        adapter_invoked: bool,
+        before_state: Dict[str, Any],
+        after_state: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        target_exists = bool(before_state.get("exists", True)) and bool(after_state.get("exists", True))
+        unchanged = json.dumps(before_state, sort_keys=True) == json.dumps(after_state, sort_keys=True)
+
+        if not target_exists:
+            return {
+                "target_exists": False,
+                "state_unchanged": unchanged,
+                "proof_scope": "NONEXISTENT_TARGET",
+                "verification_verdict": "INCONCLUSIVE_NONEXISTENT_TARGET",
+            }
+        if decision in ("BLOCK", "QUARANTINE", "FAIL_SAFE", "REQUIRE_APPROVAL"):
+            return {
+                "target_exists": True,
+                "state_unchanged": unchanged,
+                "proof_scope": f"{before_state.get('resource_type', 'resource')}_state_verified",
+                "verification_verdict": (
+                    "VERIFIED_PROTECTED_UNCHANGED"
+                    if (not adapter_invoked and unchanged)
+                    else "VERIFICATION_MISMATCH"
+                ),
+            }
+        return {
+            "target_exists": True,
+            "state_unchanged": unchanged,
+            "proof_scope": f"{before_state.get('resource_type', 'resource')}_execution_verified",
+            "verification_verdict": (
+                "VERIFIED_AUTHORIZED_READ" if unchanged else "VERIFIED_AUTHORIZED_MUTATION"
+            ),
+        }
+
+    @classmethod
+    def build_verification_report(cls, rec: SIPEvidenceModel) -> Dict[str, Any]:
+        before_state = json.loads(rec.before_state_json) if rec.before_state_json else {}
+        after_state = json.loads(rec.after_state_json) if rec.after_state_json else {}
+        verdict = cls.derive_verification_verdict(
+            decision=rec.decision,
+            adapter_invoked=rec.adapter_invoked,
+            before_state=before_state,
+            after_state=after_state,
+        )
+        return {
+            "evidence_id": rec.evidence_id,
+            "action_id": rec.action_id,
+            "task_id": rec.task_id,
+            "tool_id": rec.tool_id,
+            "operation": rec.operation,
+            "resource_id": rec.resource_id,
+            "decision": rec.decision,
+            "reason_code": rec.reason_code,
+            "policy_version": rec.policy_version,
+            "execution_attempted": rec.execution_attempted,
+            "adapter_invoked": rec.adapter_invoked,
+            "execution_status": rec.execution_status,
+            "before_state": before_state,
+            "after_state": after_state,
+            "state_unchanged": rec.state_unchanged,
+            "target_exists": verdict["target_exists"],
+            "proof_scope": verdict["proof_scope"],
+            "verification_verdict": verdict["verification_verdict"],
+            "mdc_withheld_fields": json.loads(rec.mdc_withheld_json) if rec.mdc_withheld_json else [],
+            "audit_event_id": rec.audit_event_id,
+            "integrity_hash": rec.integrity_hash,
+            "timestamp": rec.timestamp.isoformat() if rec.timestamp else None,
+        }
 
     @classmethod
     def record_evidence(

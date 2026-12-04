@@ -36,14 +36,14 @@
     transform: translate3d(0, 0px, 0);
   }
   50% {
-    transform: translate3d(0, -10px, 0);
+    transform: translate3d(0, -9px, 0);
   }
 }
 
 @keyframes robot-listen-pulse {
   0%, 100% {
     transform: scale(1);
-    opacity: 0.45;
+    opacity: 0.42;
   }
   50% {
     transform: scale(1.07);
@@ -60,18 +60,42 @@
   }
 }
 
-@keyframes robot-protect-pulse {
+@keyframes robot-shield-deploy {
   0% {
-    transform: scale(0.95);
-    opacity: 0.4;
+    opacity: 0;
+    transform: scale(0.62) translate3d(0, 12px, 0);
   }
-  45% {
-    transform: scale(1.06);
+  65% {
     opacity: 1;
+    transform: scale(1.03) translate3d(0, -2px, 0);
   }
   100% {
-    transform: scale(1);
-    opacity: 0.85;
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+@keyframes robot-shield-impact {
+  0% {
+    opacity: 0.95;
+    transform: scale(0.75);
+  }
+  60% {
+    opacity: 0.55;
+    transform: scale(1.22);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.38);
+  }
+}
+
+@keyframes robot-shield-hum {
+  0%, 100% {
+    opacity: 0.86;
+  }
+  50% {
+    opacity: 1;
   }
 }
 
@@ -85,22 +109,35 @@
   will-change: transform, opacity;
 }
 
-.robot-protect-ring {
-  animation: robot-protect-pulse 0.9s ease-out 2;
-  will-change: transform, opacity;
-}
-
 .robot-speak-bar {
   transform-origin: center;
   animation: robot-speak-wave 0.48s ease-in-out infinite;
   will-change: transform;
 }
 
+.robot-shield-deploy {
+  transform-origin: 185px 236px;
+  animation: robot-shield-deploy 0.38s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.robot-shield-hum {
+  animation: robot-shield-hum 2.2s ease-in-out infinite;
+}
+
+.robot-shield-impact-ring {
+  transform-origin: 185px 236px;
+  animation: robot-shield-impact 0.75s cubic-bezier(0.16, 1, 0.3, 1) 2;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .robot-float-anim,
   .robot-listen-ring,
-  .robot-protect-ring,
-  .robot-speak-bar {
+  .robot-speak-bar,
+  .robot-shield-deploy,
+  .robot-shield-hum,
+  .robot-shield-impact-ring {
     animation: none !important;
     transition: none !important;
   }

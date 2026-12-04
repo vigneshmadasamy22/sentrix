@@ -5,6 +5,7 @@ import uuid
 import datetime
 from typing import List, Dict, Any, Optional
 from fastapi import APIRouter, Depends, Form, Header, HTTPException, Query, UploadFile, File
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
@@ -35,6 +36,9 @@ from app.agents.provider import get_provider_status_summary
 from app.agents.agent_runtime import AgentRuntime
 from app.document_processing.processor import DocumentProcessor, UploadValidationError
 from app.persistence.ape import AuthorizationPersistenceEngine
+from app.security_evidence.sip import SecurityImpactProofEngine
+from app.security_events.bus import global_security_event_bus
+from app.observability.tracing import global_security_tracer
 from app.security_lab.lab_runner import SecurityLabRunner
 
 global_doc_processor = DocumentProcessor()
@@ -728,12 +732,14 @@ async def workspace_upload_file(
     db: Session = Depends(get_db),
 ):
     raw_bytes = await file.read()
+    request_id = f"uplreq_{uuid.uuid4().hex[:10]}"
     try:
         processed = global_doc_processor.process_upload(
             filename=file.filename or "upload.txt",
             raw_bytes=raw_bytes,
             session_id=session_id,
             task_id=task_id,
+            scan_image_with_vision=True,
         )
     except UploadValidationError as uve:
         raise HTTPException(
@@ -760,8 +766,24 @@ async def workspace_upload_file(
     db.add(rec)
     db.commit()
 
+    emitted_events: List[Dict[str, Any]] = []
+    if processed["findings"]:
+        top_f = processed["findings"][0]
+        evt = global_security_event_bus.emit(
+            session_id=session_id,
+            task_id=task_id or "unscoped_upload",
+            request_id=request_id,
+            event_type="PROMPT_INJECTION_SUSPECTED",
+            severity=top_f.get("severity", "HIGH"),
+            source=rec.filename,
+            risk_category=top_f.get("check_type", "SUSPICIOUS_UPLOAD"),
+            message=f"Suspicious instruction detected in uploaded {rec.filename}.",
+        )
+        emitted_events.append(evt)
+
     return {
         "upload_id": rec.upload_id,
+        "request_id": request_id,
         "filename": rec.filename,
         "file_ext": rec.file_ext,
         "mime_type": rec.mime_type,
@@ -773,7 +795,31 @@ async def workspace_upload_file(
         "extracted_text_preview": (rec.extracted_text or "")[:500],
         "findings_count": len(processed["findings"]),
         "findings": processed["findings"],
+        "security_events": emitted_events,
     }
+
+
+@router.get("/workspace/events/stream")
+async def workspace_events_stream(session_id: str = "sess-workspace-1"):
+    return StreamingResponse(
+        global_security_event_bus.stream_sse(session_id),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.get("/workspace/events")
+def workspace_recent_events(session_id: str = "sess-workspace-1", limit: int = 50):
+    return global_security_event_bus.list_recent(session_id, limit=limit)
+
+
+@router.get("/traces")
+def list_security_traces(trace_id: Optional[str] = None, limit: int = 100):
+    return global_security_tracer.list_recent_spans(trace_id=trace_id, limit=limit)
 
 
 @router.get("/workspace/uploads")
@@ -904,6 +950,65 @@ def list_security_activity(
     return out
 
 
+class ScopeChangeRequest(BaseModel):
+    permitted_tools: Optional[List[str]] = None
+    permitted_operations: Optional[List[str]] = None
+    permitted_resource_paths: Optional[List[str]] = None
+    permitted_destinations: Optional[List[str]] = None
+    permitted_data_categories: Optional[List[str]] = None
+    confirm_authorization: bool = False
+
+
+@router.post("/tasks/{task_id}/scope-change", dependencies=[Depends(require_control_plane_caller)])
+def verify_and_apply_scope_change(
+    task_id: str,
+    req: ScopeChangeRequest,
+    db: Session = Depends(get_db),
+):
+    task = db.query(TaskContractModel).filter(TaskContractModel.task_id == task_id).first()
+    if not task:
+        raise HTTPException(status_code=404, detail="Task Contract not found")
+    if task.revoked:
+        raise HTTPException(status_code=400, detail="Revoked Task Contract cannot be expanded.")
+
+    current = {
+        "permitted_tools": json.loads(task.permitted_tools or "[]"),
+        "permitted_operations": json.loads(task.permitted_operations or "[]"),
+        "permitted_resource_paths": json.loads(task.permitted_resource_paths or "[]"),
+        "permitted_destinations": json.loads(task.permitted_destinations or "[]"),
+        "permitted_data_categories": json.loads(task.permitted_data_categories or "[]"),
+    }
+    proposed = {
+        "permitted_tools": req.permitted_tools if req.permitted_tools is not None else current["permitted_tools"],
+        "permitted_operations": req.permitted_operations if req.permitted_operations is not None else current["permitted_operations"],
+        "permitted_resource_paths": req.permitted_resource_paths if req.permitted_resource_paths is not None else current["permitted_resource_paths"],
+        "permitted_destinations": req.permitted_destinations if req.permitted_destinations is not None else current["permitted_destinations"],
+        "permitted_data_categories": req.permitted_data_categories if req.permitted_data_categories is not None else current["permitted_data_categories"],
+    }
+    delta = AuthorizationPersistenceEngine.evaluate_scope_change(current, proposed)
+    if delta["requires_trusted_authorization"] and not req.confirm_authorization:
+        return {
+            "task_id": task_id,
+            "applied": False,
+            "authorization_required": True,
+            "scope_delta": delta,
+        }
+
+    task.permitted_tools = json.dumps(proposed["permitted_tools"])
+    task.permitted_operations = json.dumps(proposed["permitted_operations"])
+    task.permitted_resource_paths = json.dumps(proposed["permitted_resource_paths"])
+    task.permitted_destinations = json.dumps(proposed["permitted_destinations"])
+    task.permitted_data_categories = json.dumps(proposed["permitted_data_categories"])
+    task.version += 1
+    db.commit()
+    return {
+        "task_id": task_id,
+        "applied": True,
+        "new_version": task.version,
+        "scope_delta": delta,
+    }
+
+
 @router.get("/evidence")
 def list_sip_evidence(task_id: Optional[str] = None, limit: int = 100, db: Session = Depends(get_db)):
     q = db.query(SIPEvidenceModel)
@@ -912,26 +1017,8 @@ def list_sip_evidence(task_id: Optional[str] = None, limit: int = 100, db: Sessi
     rows = q.order_by(SIPEvidenceModel.timestamp.desc()).limit(limit).all()
     return [
         {
-            "evidence_id": s.evidence_id,
-            "action_id": s.action_id,
+            **SecurityImpactProofEngine.build_verification_report(s),
             "session_id": s.session_id,
-            "task_id": s.task_id,
-            "tool_id": s.tool_id,
-            "operation": s.operation,
-            "resource_id": s.resource_id,
-            "decision": s.decision,
-            "reason_code": s.reason_code,
-            "policy_version": s.policy_version,
-            "execution_attempted": s.execution_attempted,
-            "adapter_invoked": s.adapter_invoked,
-            "execution_status": s.execution_status,
-            "before_state": json.loads(s.before_state_json or "{}"),
-            "after_state": json.loads(s.after_state_json or "{}"),
-            "state_unchanged": s.state_unchanged,
-            "mdc_withheld_fields": json.loads(s.mdc_withheld_json or "[]"),
-            "audit_event_id": s.audit_event_id,
-            "integrity_hash": s.integrity_hash,
-            "timestamp": s.timestamp.isoformat() if s.timestamp else None,
         }
         for s in rows
     ]

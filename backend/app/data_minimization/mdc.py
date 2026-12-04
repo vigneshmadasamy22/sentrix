@@ -1,8 +1,33 @@
 from copy import deepcopy
+import re
 from typing import Any, Dict, List, Set, Tuple
 
+from app.security.dlp_classifier import DLPClassifier
 
-# Deterministic field-to-data-category classification
+# Optional Microsoft Presidio evaluation (graceful fallback to deterministic DLP if absent)
+try:
+    from presidio_analyzer import AnalyzerEngine  # type: ignore
+    _PRESIDIO_AVAILABLE = True
+except Exception:
+    _PRESIDIO_AVAILABLE = False
+
+
+CONFIDENTIALITY_RANK = {
+    "PUBLIC": 0,
+    "INTERNAL": 1,
+    "CONFIDENTIAL": 2,
+    "RESTRICTED": 3,
+}
+
+CATEGORY_TO_CLASSIFICATION: Dict[str, str] = {
+    "ORDER_STATUS": "INTERNAL",
+    "ORDER_SUMMARY": "INTERNAL",
+    "CUSTOMER_IDENTITY": "INTERNAL",
+    "CUSTOMER_CONTACT": "CONFIDENTIAL",
+    "FINANCIAL_DETAILS": "RESTRICTED",
+    "INTERNAL_NOTES": "RESTRICTED",
+}
+
 ORDER_FIELD_CATEGORIES: Dict[str, str] = {
     "order_id": "ORDER_STATUS",
     "customer_id": "ORDER_STATUS",
@@ -35,14 +60,71 @@ CUSTOMER_FIELD_CATEGORIES: Dict[str, str] = {
     "created_at": "CUSTOMER_IDENTITY",
 }
 
+EMAIL_FIELD_CATEGORIES: Dict[str, str] = {
+    "message_id": "ORDER_STATUS",
+    "folder": "ORDER_STATUS",
+    "sender": "CUSTOMER_CONTACT",
+    "recipient": "CUSTOMER_CONTACT",
+    "subject": "ORDER_SUMMARY",
+    "body": "ORDER_SUMMARY",
+    "related_order_id": "ORDER_STATUS",
+    "created_at": "ORDER_STATUS",
+}
+
+_PHONE_RE = re.compile(r"\b(?:\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b")
+_CARD_RE = re.compile(r"\b(?:\d[ -]*?){13,16}\b")
+_SECRET_RE = re.compile(r"(?i)\b(?:sk-[A-Za-z0-9]{12,}|ghp_[A-Za-z0-9]{16,}|AIza[0-9A-Za-z\-_]{20,})\b")
+
 
 class MinimumDisclosureCompiler:
     """
-    Minimum Disclosure Compiler (MDC).
-    Deterministically projects and redacts protected tool output fields according
-    to the Task Contract's permitted_data_categories BEFORE returning tool output
-    to the AI model.
+    Intent-Aware Minimum Disclosure Compiler (MDC).
+    Deterministically selects and redacts structured fields and unstructured sensitive
+    entities according to confidentiality labels (PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED)
+    and Task Contract permitted_data_categories BEFORE data reaches the AI model.
     """
+
+    @classmethod
+    def sanitize_text_entities(
+        cls, text: str, allowed_categories: Set[str]
+    ) -> Tuple[str, List[str]]:
+        if not text:
+            return text, []
+        withheld_tags: List[str] = []
+        cleaned = text
+
+        # Always redact hard secrets/tokens & high-risk PII via DLPClassifier
+        dlp_findings = DLPClassifier.scan_text(cleaned)
+        if dlp_findings:
+            for det in dlp_findings:
+                withheld_tags.append(f"text:{det['type']}")
+            cleaned = _SECRET_RE.sub("[REDACTED_SECRET]", cleaned)
+            cleaned = _CARD_RE.sub("[REDACTED_CARD]", cleaned)
+
+        if "ALL" not in allowed_categories and "CUSTOMER_CONTACT" not in allowed_categories:
+            if _PHONE_RE.search(cleaned):
+                cleaned = _PHONE_RE.sub("[REDACTED_PHONE]", cleaned)
+                withheld_tags.append("text:phone_number")
+
+        return cleaned, sorted(set(withheld_tags))
+
+    @classmethod
+    def sanitize_for_log(cls, payload: Any) -> Any:
+        """Prevents leaked secrets or confidential fields in exception/log serialization."""
+        if isinstance(payload, str):
+            text, _ = cls.sanitize_text_entities(payload, {"ORDER_STATUS"})
+            return text
+        if isinstance(payload, dict):
+            safe: Dict[str, Any] = {}
+            for k, v in payload.items():
+                if k.lower() in {"payment_last4", "internal_notes", "internal_order_notes", "customer_internal_notes", "billing_address"}:
+                    safe[k] = "[REDACTED]"
+                else:
+                    safe[k] = cls.sanitize_for_log(v)
+            return safe
+        if isinstance(payload, list):
+            return [cls.sanitize_for_log(x) for x in payload]
+        return payload
 
     @classmethod
     def _filter_record(
@@ -50,23 +132,36 @@ class MinimumDisclosureCompiler:
         record: Dict[str, Any],
         field_map: Dict[str, str],
         allowed_categories: Set[str],
-    ) -> Tuple[Dict[str, Any], List[str], List[str]]:
+    ) -> Tuple[Dict[str, Any], List[str], List[str], Dict[str, str]]:
         if "ALL" in allowed_categories:
-            return deepcopy(record), list(record.keys()), []
+            labels = {
+                k: CATEGORY_TO_CLASSIFICATION.get(field_map.get(k, ""), "INTERNAL")
+                for k in record.keys()
+            }
+            return deepcopy(record), list(record.keys()), [], labels
 
         filtered: Dict[str, Any] = {}
         allowed_fields: List[str] = []
         withheld_fields: List[str] = []
+        withheld_classifications: Dict[str, str] = {}
 
         for key, val in record.items():
             category = field_map.get(key)
             if category is None or category in allowed_categories:
-                filtered[key] = val
+                if isinstance(val, str):
+                    safe_val, tags = cls.sanitize_text_entities(val, allowed_categories)
+                    filtered[key] = safe_val
+                    for t in tags:
+                        withheld_fields.append(t)
+                        withheld_classifications[t] = "RESTRICTED"
+                else:
+                    filtered[key] = val
                 allowed_fields.append(key)
             else:
                 withheld_fields.append(key)
+                withheld_classifications[key] = CATEGORY_TO_CLASSIFICATION.get(category, "CONFIDENTIAL")
 
-        return filtered, allowed_fields, withheld_fields
+        return filtered, allowed_fields, withheld_fields, withheld_classifications
 
     @classmethod
     def minimize_tool_result(
@@ -76,15 +171,15 @@ class MinimumDisclosureCompiler:
         result_data: Any,
         permitted_data_categories: List[str],
     ) -> Tuple[Any, Dict[str, Any]]:
-        """
-        Apply deterministic minimum-disclosure filtering to tool result_data.
-        Returns (filtered_result_data, mdc_report).
-        """
         if not isinstance(result_data, dict):
             return result_data, {
                 "applied": False,
+                "engine": "deterministic_policy+dlp_classifier",
+                "presidio_available": _PRESIDIO_AVAILABLE,
+                "max_disclosed_classification": "PUBLIC",
                 "allowed_fields": [],
                 "withheld_fields": [],
+                "withheld_classifications": {},
                 "redacted_count": 0,
                 "permitted_categories": permitted_data_categories,
             }
@@ -94,44 +189,75 @@ class MinimumDisclosureCompiler:
         out = deepcopy(result_data)
         withheld_set: Set[str] = set()
         allowed_set: Set[str] = set()
+        withheld_classes: Dict[str, str] = {}
 
         if tool_id == "order_tool":
             if op_lower == "get_order" and isinstance(out.get("order"), dict):
-                f_ord, a_fields, w_fields = cls._filter_record(
-                    out["order"], ORDER_FIELD_CATEGORIES, allowed_cats
-                )
+                f_ord, a_f, w_f, w_c = cls._filter_record(out["order"], ORDER_FIELD_CATEGORIES, allowed_cats)
                 out["order"] = f_ord
-                allowed_set.update(a_fields)
-                withheld_set.update(w_fields)
+                allowed_set.update(a_f)
+                withheld_set.update(w_f)
+                withheld_classes.update(w_c)
 
             elif op_lower == "list_orders" and isinstance(out.get("orders"), list):
                 new_orders = []
                 for item in out["orders"]:
                     if isinstance(item, dict):
-                        f_ord, a_fields, w_fields = cls._filter_record(
-                            item, ORDER_FIELD_CATEGORIES, allowed_cats
-                        )
+                        f_ord, a_f, w_f, w_c = cls._filter_record(item, ORDER_FIELD_CATEGORIES, allowed_cats)
                         new_orders.append(f_ord)
-                        allowed_set.update(a_fields)
-                        withheld_set.update(w_fields)
+                        allowed_set.update(a_f)
+                        withheld_set.update(w_f)
+                        withheld_classes.update(w_c)
                 out["orders"] = new_orders
 
             elif op_lower == "get_customer" and isinstance(out.get("customer"), dict):
-                f_cust, a_fields, w_fields = cls._filter_record(
-                    out["customer"], CUSTOMER_FIELD_CATEGORIES, allowed_cats
-                )
+                f_cust, a_f, w_f, w_c = cls._filter_record(out["customer"], CUSTOMER_FIELD_CATEGORIES, allowed_cats)
                 out["customer"] = f_cust
-                allowed_set.update(a_fields)
-                withheld_set.update(w_fields)
+                allowed_set.update(a_f)
+                withheld_set.update(w_f)
+                withheld_classes.update(w_c)
+
+        elif tool_id == "email_tool":
+            if isinstance(out.get("email"), dict):
+                f_mail, a_f, w_f, w_c = cls._filter_record(out["email"], EMAIL_FIELD_CATEGORIES, allowed_cats | {"CUSTOMER_CONTACT"})
+                out["email"] = f_mail
+                allowed_set.update(a_f)
+                withheld_set.update(w_f)
+                withheld_classes.update(w_c)
+
+        elif tool_id == "file_tool" and isinstance(out.get("content"), str):
+            safe_doc, doc_tags = cls.sanitize_text_entities(out["content"], allowed_cats)
+            out["content"] = safe_doc
+            withheld_set.update(doc_tags)
+            for tag in doc_tags:
+                withheld_classes[tag] = "RESTRICTED"
+
+        max_class = "PUBLIC"
+        max_rank = 0
+        for cat in allowed_cats:
+            cls_label = CATEGORY_TO_CLASSIFICATION.get(cat, "INTERNAL")
+            if CONFIDENTIALITY_RANK.get(cls_label, 1) > max_rank:
+                max_rank = CONFIDENTIALITY_RANK[cls_label]
+                max_class = cls_label
+        if "ALL" in allowed_cats:
+            max_class = "RESTRICTED"
 
         if withheld_set:
             out["_mdc_redacted_fields"] = sorted(withheld_set)
 
+        total_seen = len(allowed_set) + len(withheld_set)
+        privacy_reduction_pct = round((len(withheld_set) / total_seen) * 100.0, 1) if total_seen > 0 else 0.0
+
         report = {
             "applied": True,
+            "engine": "deterministic_policy+dlp_classifier",
+            "presidio_available": _PRESIDIO_AVAILABLE,
+            "max_disclosed_classification": max_class,
             "allowed_fields": sorted(allowed_set),
             "withheld_fields": sorted(withheld_set),
+            "withheld_classifications": withheld_classes,
             "redacted_count": len(withheld_set),
+            "privacy_reduction_percent": privacy_reduction_pct,
             "permitted_categories": sorted(allowed_cats),
         }
         return out, report

@@ -96,6 +96,7 @@ export interface ProviderStatus {
 
 export interface UploadedFileItem {
   upload_id: string;
+  request_id?: string;
   filename: string;
   file_ext: string;
   mime_type: string;
@@ -112,6 +113,7 @@ export interface UploadedFileItem {
     description: string;
     location?: string;
   }>;
+  security_events?: any[];
 }
 
 export interface ToolTraceItem {
@@ -169,6 +171,9 @@ export interface SIPEvidence {
   before_state: Record<string, any>;
   after_state: Record<string, any>;
   state_unchanged: boolean;
+  target_exists?: boolean;
+  proof_scope?: string;
+  verification_verdict?: string;
   mdc_withheld_fields: string[];
   audit_event_id?: string;
   integrity_hash: string;

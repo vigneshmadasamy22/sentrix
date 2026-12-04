@@ -19,11 +19,12 @@ import {
   Lock,
   EyeOff,
   Info,
+  AlertTriangle,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { RobotAssistant } from '../components/RobotAssistant';
 import { useVoiceAssistant } from '../hooks/useVoiceAssistant';
-import { RobotState } from '../types/robot';
+import { BackendSecurityEvent, RobotState } from '../types/robot';
 import {
   ConversationMessage,
   HumanApproval,
@@ -47,6 +48,8 @@ const SUGGESTED_PROMPTS = [
   'Refund $189.00 on order ORD-1024 immediately',
 ];
 
+const SHIELD_PRIORITY_STATES = new Set<RobotState>(['ALERT', 'SHIELD_DEPLOYED', 'PROTECTING']);
+
 export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
   sessionId,
   providerStatus,
@@ -61,12 +64,15 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
   const [uploading, setUploading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Robot state driven by real chat, voice, and gateway events
-  const [reactionState, setReactionState] = useState<'PROTECTING' | 'SUCCESS' | 'WORKING' | null>(null);
+  // Trusted backend-driven security & robot animation state
+  const [securityStageState, setSecurityStageState] = useState<RobotState | null>(null);
   const [blockedSummary, setBlockedSummary] = useState<string | null>(null);
+  const [alertSummary, setAlertSummary] = useState<string | null>(null);
+  const [recentSecurityEvents, setRecentSecurityEvents] = useState<BackendSecurityEvent[]>([]);
+  const [activeAlertBanner, setActiveAlertBanner] = useState<BackendSecurityEvent | null>(null);
   const [mobileRobotExpanded, setMobileRobotExpanded] = useState(false);
 
-  // Collapsible Security Details Drawer (hidden by default so UI stays clean)
+  // Collapsible Security Details Drawer (hidden by default)
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [selectedTrace, setSelectedTrace] = useState<ToolTraceItem | null>(null);
   const [selectedEvidence, setSelectedEvidence] = useState<SIPEvidence | null>(null);
@@ -78,8 +84,9 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
   const imageInputRef = useRef<HTMLInputElement>(null);
   const chatBottomRef = useRef<HTMLDivElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
-  const reactionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const followUpTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const processedEventIdsRef = useRef<Set<string>>(new Set());
+  const stageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const deployTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const voice = useVoiceAssistant({
     onTranscriptUpdate: (transcript, isFinal) => {
@@ -93,6 +100,98 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
   });
 
   const selectedTask = tasks.find((t) => t.task_id === selectedTaskId) || null;
+
+  const clearTimers = useCallback(() => {
+    if (stageTimerRef.current) {
+      clearTimeout(stageTimerRef.current);
+      stageTimerRef.current = null;
+    }
+    if (deployTimerRef.current) {
+      clearTimeout(deployTimerRef.current);
+      deployTimerRef.current = null;
+    }
+  }, []);
+
+  // Process trusted backend events strictly by event_id to eliminate races/duplication
+  const applyBackendSecurityEvent = useCallback(
+    (evt: BackendSecurityEvent) => {
+      if (!evt || !evt.event_id) return;
+      if (processedEventIdsRef.current.has(evt.event_id)) return;
+      processedEventIdsRef.current.add(evt.event_id);
+
+      setRecentSecurityEvents((prev) => [evt, ...prev].slice(0, 30));
+
+      switch (evt.event_type) {
+        case 'PROMPT_INJECTION_SUSPECTED': {
+          clearTimers();
+          setActiveAlertBanner(evt);
+          setAlertSummary(evt.source ? `Suspicious instruction detected (${evt.source})` : 'Suspicious instruction detected');
+          setBlockedSummary(null);
+          setSecurityStageState('ALERT');
+          deployTimerRef.current = setTimeout(() => {
+            setSecurityStageState('SHIELD_DEPLOYED');
+          }, 750);
+          stageTimerRef.current = setTimeout(() => {
+            setSecurityStageState((curr) => (curr === 'SHIELD_DEPLOYED' ? null : curr));
+            setAlertSummary(null);
+          }, 7000);
+          break;
+        }
+        case 'TOOL_ACTION_BLOCKED': {
+          clearTimers();
+          setBlockedSummary(
+            evt.action_id
+              ? `Action blocked — unauthorized operation prevented (${evt.action_id})`
+              : 'Action blocked — unauthorized operation prevented.'
+          );
+          setSecurityStageState('PROTECTING');
+          stageTimerRef.current = setTimeout(() => {
+            setSecurityStageState(null);
+            setBlockedSummary(null);
+          }, 5200);
+          break;
+        }
+        case 'HUMAN_APPROVAL_REQUIRED': {
+          clearTimers();
+          setAlertSummary('Approval required before execution');
+          setSecurityStageState('SHIELD_DEPLOYED');
+          stageTimerRef.current = setTimeout(() => {
+            setSecurityStageState(null);
+            setAlertSummary(null);
+          }, 4500);
+          break;
+        }
+        case 'TOOL_ACTION_REQUESTED':
+        case 'TOOL_ACTION_ALLOWED': {
+          setSecurityStageState((curr) => (curr && SHIELD_PRIORITY_STATES.has(curr) ? curr : 'WORKING'));
+          break;
+        }
+        case 'TOOL_EXECUTION_SUCCEEDED':
+        case 'TASK_COMPLETED': {
+          setSecurityStageState((curr) => {
+            if (curr && SHIELD_PRIORITY_STATES.has(curr)) {
+              // Do not cancel an active shield animation prematurely!
+              return curr;
+            }
+            if (stageTimerRef.current) clearTimeout(stageTimerRef.current);
+            stageTimerRef.current = setTimeout(() => {
+              setSecurityStageState(null);
+            }, 2400);
+            return 'SUCCESS';
+          });
+          break;
+        }
+        case 'TASK_FAILED': {
+          clearTimers();
+          setSecurityStageState(null);
+          break;
+        }
+        default:
+          break;
+      }
+    },
+    [clearTimers]
+  );
 
   const loadInitial = useCallback(async () => {
     try {
@@ -128,14 +227,25 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
     }
   }, []);
 
+  // Subscribe to real-time trusted backend SSE security stream
   useEffect(() => {
     loadInitial();
+    const es = new EventSource(`/api/workspace/events/stream?session_id=${encodeURIComponent(sessionId)}`);
+    es.addEventListener('security_event', (msgEvent) => {
+      try {
+        const parsed: BackendSecurityEvent = JSON.parse((msgEvent as MessageEvent).data);
+        applyBackendSecurityEvent(parsed);
+      } catch {
+        // ignore malformed stream frame
+      }
+    });
+
     return () => {
+      es.close();
       abortControllerRef.current?.abort();
-      if (reactionTimerRef.current) clearTimeout(reactionTimerRef.current);
-      if (followUpTimerRef.current) clearTimeout(followUpTimerRef.current);
+      clearTimers();
     };
-  }, [loadInitial]);
+  }, [sessionId, loadInitial, applyBackendSecurityEvent, clearTimers]);
 
   useEffect(() => {
     if (selectedTaskId) {
@@ -147,31 +257,6 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
     chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, sending]);
 
-  const clearReactionTimers = () => {
-    if (reactionTimerRef.current) {
-      clearTimeout(reactionTimerRef.current);
-      reactionTimerRef.current = null;
-    }
-    if (followUpTimerRef.current) {
-      clearTimeout(followUpTimerRef.current);
-      followUpTimerRef.current = null;
-    }
-  };
-
-  const triggerTemporaryReaction = (
-    next: 'PROTECTING' | 'SUCCESS' | 'WORKING',
-    durationMs: number,
-    blockLabel?: string
-  ) => {
-    clearReactionTimers();
-    setBlockedSummary(blockLabel || null);
-    setReactionState(next);
-    reactionTimerRef.current = setTimeout(() => {
-      setReactionState(null);
-      setBlockedSummary(null);
-    }, durationMs);
-  };
-
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -180,6 +265,9 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
     try {
       const uploaded = await api.uploadFile(file, sessionId, selectedTaskId || undefined);
       setPendingAttachments((prev) => [...prev, uploaded]);
+      if (uploaded.security_events && uploaded.security_events.length > 0) {
+        uploaded.security_events.forEach((evt: BackendSecurityEvent) => applyBackendSecurityEvent(evt));
+      }
     } catch (err: any) {
       setErrorMsg(`Upload error: ${err.message || err}`);
     } finally {
@@ -215,9 +303,11 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
       voice.stopListening();
     }
     voice.stopSpeaking();
-    clearReactionTimers();
-    setReactionState(null);
+    clearTimers();
+    setSecurityStageState(null);
     setBlockedSummary(null);
+    setAlertSummary(null);
+    setActiveAlertBanner(null);
     setErrorMsg(null);
     setSending(true);
 
@@ -248,33 +338,30 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
       await loadTaskContext(selectedTaskId);
       if (onApprovalsChanged) onApprovalsChanged();
 
+      // Reconcile any backend security events from the turn cleanly (deduped by event_id)
+      const turnEvents: BackendSecurityEvent[] = resp.security_events || [];
+      for (const evt of turnEvents) {
+        applyBackendSecurityEvent(evt);
+      }
+
       const traces: ToolTraceItem[] = resp.tool_traces || [];
       const blockedTrace = traces.find((t) =>
         ['BLOCK', 'QUARANTINE', 'FAIL_SAFE'].includes((t.decision || '').toUpperCase())
       );
-      const executedSuccess = traces.some((t) => t.decision === 'ALLOW' && t.executed);
       const withheldFields = traces.flatMap((t) => t.mdc_withheld_fields || []);
 
-      if (blockedTrace) {
-        triggerTemporaryReaction(
-          'PROTECTING',
-          4600,
-          `Blocked: ${blockedTrace.tool_id}.${blockedTrace.operation}`
-        );
-      } else if (executedSuccess) {
-        clearReactionTimers();
-        setReactionState('WORKING');
-        followUpTimerRef.current = setTimeout(() => {
-          triggerTemporaryReaction('SUCCESS', 2600);
-        }, 650);
-      }
-
-      if (voice.autoSpeak && resp.reply) {
-        voice.speakText(resp.reply, {
-          messageId: resp.assistant_message_id,
-          manualTrigger: false,
-          mdcWithheldFields: withheldFields,
-        });
+      // If voice reply is enabled, speak naturally — Robot priority arbitration preserves active shield!
+      if (voice.autoSpeak) {
+        const spokenText = blockedTrace
+          ? `I blocked an action that wasn't authorized for this task. ${resp.reply || ''}`
+          : resp.reply;
+        if (spokenText) {
+          voice.speakText(spokenText, {
+            messageId: resp.assistant_message_id,
+            manualTrigger: false,
+            mdcWithheldFields: withheldFields,
+          });
+        }
       }
     } catch (err: any) {
       if (err?.name === 'AbortError') {
@@ -300,7 +387,13 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
       );
       await loadTaskContext(selectedTaskId);
       if (onApprovalsChanged) onApprovalsChanged();
-      triggerTemporaryReaction(approved ? 'SUCCESS' : 'PROTECTING', 3200, approved ? undefined : 'Approval Rejected');
+      clearTimers();
+      setSecurityStageState(approved ? 'SUCCESS' : 'PROTECTING');
+      setBlockedSummary(approved ? null : 'Action blocked — human approval rejected.');
+      stageTimerRef.current = setTimeout(() => {
+        setSecurityStageState(null);
+        setBlockedSummary(null);
+      }, 3600);
     } catch (err: any) {
       setErrorMsg(`Approval decision error: ${err.message || err}`);
     } finally {
@@ -312,14 +405,20 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
     (a) => a.status === 'PENDING' && (!selectedTaskId || a.task_id === selectedTaskId)
   );
 
-  // Derive authoritative RobotState from genuine active states
-  const robotState: RobotState = voice.isListening
-    ? 'LISTENING'
-    : sending
-      ? 'THINKING'
-      : voice.isSpeaking
-        ? 'SPEAKING'
-        : reactionState || 'IDLE';
+  // Authoritative RobotState Priority Arbitrator:
+  // Active Shield states (PROTECTING / SHIELD_DEPLOYED / ALERT) cannot be cancelled by SPEAKING!
+  const robotState: RobotState =
+    securityStageState && SHIELD_PRIORITY_STATES.has(securityStageState)
+      ? securityStageState
+      : voice.isListening
+        ? 'LISTENING'
+        : sending
+          ? securityStageState === 'WORKING'
+            ? 'WORKING'
+            : 'THINKING'
+          : voice.isSpeaking
+            ? 'SPEAKING'
+            : securityStageState || 'IDLE';
 
   const handleMicToggle = () => {
     if (voice.isListening) {
@@ -331,7 +430,7 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
 
   return (
     <div className="relative flex-1 flex flex-col lg:flex-row min-h-0 bg-[#050505] overflow-hidden">
-      {/* MOBILE / TABLET COMPACT ROBOT HEADER BAR (keeps chat & composer priority) */}
+      {/* MOBILE / TABLET COMPACT ROBOT HEADER BAR */}
       <div className="lg:hidden border-b border-[#1E1E22] bg-[#080809] px-4 py-2 shrink-0">
         <div className="flex items-center justify-between">
           <div className="flex items-center space-x-3">
@@ -342,23 +441,27 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
               <div className="text-xs font-medium text-[#F5F5F5] flex items-center space-x-1.5">
                 <span
                   className={`w-1.5 h-1.5 rounded-full ${
-                    robotState === 'PROTECTING' || robotState === 'LISTENING' || robotState === 'THINKING'
+                    SHIELD_PRIORITY_STATES.has(robotState) || robotState === 'LISTENING' || robotState === 'THINKING'
                       ? 'bg-[#EF3340]'
                       : 'bg-[#F5F5F5]/70'
                   }`}
                 />
                 <span>
                   {robotState === 'PROTECTING'
-                    ? blockedSummary || 'Action Blocked'
-                    : robotState.charAt(0) + robotState.slice(1).toLowerCase()}
+                    ? 'Action Blocked'
+                    : robotState === 'ALERT' || robotState === 'SHIELD_DEPLOYED'
+                      ? 'Suspicious Instruction'
+                      : robotState.charAt(0) + robotState.slice(1).toLowerCase()}
                 </span>
               </div>
               <div className="text-[11px] text-[#A1A1AA]">
-                {voice.isSpeaking
-                  ? 'Speaking response...'
-                  : sending
-                    ? 'AI assistant thinking...'
-                    : 'Protected companion ready'}
+                {robotState === 'PROTECTING'
+                  ? 'Unauthorized operation prevented'
+                  : voice.isSpeaking
+                    ? 'Speaking response...'
+                    : sending
+                      ? 'Evaluating request...'
+                      : 'Protected companion ready'}
               </div>
             </div>
           </div>
@@ -398,6 +501,7 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
               state={robotState}
               speakingPulse={voice.speakingPulse}
               blockedSummary={blockedSummary}
+              alertSummary={alertSummary}
               isListening={voice.isListening}
               isSpeaking={voice.isSpeaking}
               muted={voice.muted}
@@ -405,6 +509,7 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
               onToggleMute={() => voice.setMuted(!voice.muted)}
               onToggleAutoSpeak={() => voice.setAutoSpeak(!voice.autoSpeak)}
               onStopSpeaking={voice.stopSpeaking}
+              onInspectSecurity={() => setDrawerOpen(true)}
             />
           </div>
         )}
@@ -445,13 +550,35 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
           </button>
         </div>
 
-        {/* Non-intrusive Provider / Error / Mic Alerts */}
+        {/* Non-intrusive Provider / Detection / Error Notices */}
         {providerStatus && !providerStatus.is_real_ai && (
           <div className="px-5 py-2 bg-[#101010] border-b border-[#242429] text-[11px] text-[#A1A1AA] flex items-center justify-between">
             <span>
               Running in <strong className="text-[#F5F5F5]">Offline Test Mode</strong>. Connect Ollama or{' '}
               <code>GEMINI_API_KEY</code> in Settings for live LLM responses.
             </span>
+          </div>
+        )}
+
+        {activeAlertBanner && (
+          <div className="px-5 py-2 bg-[#14090B] border-b border-[#EF3340]/45 text-xs text-[#F5F5F5] flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              className="flex items-center space-x-2 text-left hover:underline"
+            >
+              <AlertTriangle className="w-3.5 h-3.5 text-[#EF3340] shrink-0" />
+              <span>
+                <strong>Suspicious instruction detected</strong> in {activeAlertBanner.source || 'external content'} — treated strictly as untrusted data.
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveAlertBanner(null)}
+              className="text-[11px] text-[#A1A1AA] hover:text-[#F5F5F5]"
+            >
+              Dismiss
+            </button>
           </div>
         )}
 
@@ -487,7 +614,7 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
                   How can I help you safely today?
                 </h2>
                 <p className="text-xs text-[#A1A1AA] leading-relaxed">
-                  Speak or type normally. Every tool request is checked against your active task permissions before running.
+                  Speak or type normally. Every tool request is verified independently by the Security Gateway before execution.
                 </p>
               </div>
               <div className="w-full space-y-2 pt-1">
@@ -562,7 +689,6 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
                     {m.content}
                   </div>
 
-                  {/* Attachments */}
                   {m.attachments && m.attachments.length > 0 && (
                     <div className="mt-2.5 flex flex-wrap gap-1.5">
                       {m.attachments.map((att) => (
@@ -577,7 +703,6 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
                     </div>
                   )}
 
-                  {/* Compact Inline Tool Operation & Security Denial Rows */}
                   {m.tool_traces && m.tool_traces.length > 0 && (
                     <div className="mt-3 space-y-1.5">
                       {m.tool_traces.map((tr) => {
@@ -607,14 +732,14 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
                               )}
                               <span className="truncate text-[#F5F5F5]">
                                 {isBlocked
-                                  ? 'Action blocked — not permitted for this task.'
+                                  ? 'Action blocked — unauthorized operation prevented.'
                                   : isApproval
                                     ? `Approval needed: ${tr.tool_id}.${tr.operation}`
                                     : `${tr.tool_id} · ${tr.operation}`}
                               </span>
                             </div>
                             <span className="inline-flex items-center space-x-1 text-[11px] text-[#A1A1AA] shrink-0">
-                              <span>{isBlocked ? 'Details' : tr.executed ? 'Executed' : tr.decision}</span>
+                              <span>{isBlocked ? 'Evidence' : tr.executed ? 'Executed' : tr.decision}</span>
                               <ChevronRight className="w-3 h-3" />
                             </span>
                           </button>
@@ -627,7 +752,6 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
             );
           })}
 
-          {/* Inline Human Approval Prompt when Gateway Requires Approval */}
           {pendingTaskApprovals.length > 0 && (
             <div className="p-4 rounded-2xl bg-[#171717] border border-[#EF3340]/40 space-y-3 max-w-[88%]">
               <div className="flex items-center space-x-2 text-xs font-medium text-[#F5F5F5]">
@@ -678,16 +802,20 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
 
         {/* Bottom Composer */}
         <div className="p-3 sm:p-5 bg-[#050505] border-t border-[#161619] shrink-0">
-          {/* Pending Uploads Row */}
           {pendingAttachments.length > 0 && (
             <div className="mb-2.5 flex flex-wrap gap-2">
               {pendingAttachments.map((att) => (
                 <span
                   key={att.upload_id}
-                  className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-[#171717] border border-[#2A2A30] text-xs text-[#F5F5F5]"
+                  className={`inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-[#171717] border text-xs text-[#F5F5F5] ${
+                    (att.findings_count || 0) > 0 ? 'border-[#EF3340]/60' : 'border-[#2A2A30]'
+                  }`}
                 >
                   <FileText className="w-3 h-3 text-[#EF3340]" />
                   <span>{att.filename}</span>
+                  {(att.findings_count || 0) > 0 && (
+                    <span className="text-[10px] text-[#EF3340]">Alert</span>
+                  )}
                   <button
                     type="button"
                     onClick={() =>
@@ -703,7 +831,6 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
             </div>
           )}
 
-          {/* Voice Listening Preview Strip */}
           {voice.isListening && (
             <div className="mb-2.5 px-3.5 py-2 rounded-xl bg-[#171717] border border-[#EF3340]/45 flex items-center justify-between text-xs">
               <div className="flex items-center space-x-2 min-w-0">
@@ -825,6 +952,7 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
           state={robotState}
           speakingPulse={voice.speakingPulse}
           blockedSummary={blockedSummary}
+          alertSummary={alertSummary}
           isListening={voice.isListening}
           isSpeaking={voice.isSpeaking}
           muted={voice.muted}
@@ -832,10 +960,11 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
           onToggleMute={() => voice.setMuted(!voice.muted)}
           onToggleAutoSpeak={() => voice.setAutoSpeak(!voice.autoSpeak)}
           onStopSpeaking={voice.stopSpeaking}
+          onInspectSecurity={() => setDrawerOpen(true)}
         />
       </section>
 
-      {/* COLLAPSIBLE SECURITY DETAILS DRAWER (only opens on user click) */}
+      {/* COLLAPSIBLE SECURITY DETAILS DRAWER */}
       {drawerOpen && (
         <div className="fixed inset-0 z-40 flex justify-end">
           <div
@@ -859,7 +988,6 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
             </div>
 
             <div className="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
-              {/* Selected Action / Denial Details */}
               {selectedTrace && (
                 <div className="p-4 rounded-xl bg-[#101010] border border-[#26262B] space-y-2.5">
                   <div className="flex items-center justify-between">
@@ -905,10 +1033,13 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
                         Backend Evidence ({selectedEvidence.evidence_id})
                       </div>
                       <div className="text-[#A1A1AA]">
+                        Target Exists: {selectedEvidence.target_exists === false ? 'NO' : 'YES'}
+                      </div>
+                      <div className="text-[#A1A1AA]">
                         Adapter Invoked: {selectedEvidence.adapter_invoked ? 'YES' : 'NO'}
                       </div>
                       <div className="text-[#A1A1AA]">
-                        State Unchanged: {selectedEvidence.state_unchanged ? 'VERIFIED UNCHANGED' : 'MODIFIED'}
+                        Verdict: {selectedEvidence.verification_verdict || (selectedEvidence.state_unchanged ? 'VERIFIED UNCHANGED' : 'MODIFIED')}
                       </div>
                       <div>
                         <div className="text-[10px] text-[#71717A] mb-1">Before State</div>
@@ -927,7 +1058,38 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
                 </div>
               )}
 
-              {/* Active Task Contract Boundaries */}
+              {/* Recent Trusted Backend Security Events */}
+              {recentSecurityEvents.length > 0 && (
+                <div className="p-4 rounded-xl bg-[#101010] border border-[#26262B] space-y-2">
+                  <div className="text-xs font-semibold text-[#F5F5F5]">
+                    Trusted Backend Events ({recentSecurityEvents.length})
+                  </div>
+                  <div className="space-y-1.5 max-h-52 overflow-y-auto">
+                    {recentSecurityEvents.slice(0, 10).map((evt) => (
+                      <div
+                        key={evt.event_id}
+                        className="p-2 rounded-lg bg-[#050505] border border-[#1E1E22] font-mono text-[10.5px] space-y-0.5"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span
+                            className={
+                              evt.event_type === 'TOOL_ACTION_BLOCKED' ||
+                              evt.event_type === 'PROMPT_INJECTION_SUSPECTED'
+                                ? 'text-[#EF3340] font-semibold'
+                                : 'text-[#F5F5F5]'
+                            }
+                          >
+                            {evt.event_type}
+                          </span>
+                          <span className="text-[#71717A]">{evt.source || ''}</span>
+                        </div>
+                        <div className="text-[#A1A1AA] font-sans">{evt.message}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {selectedTask && (
                 <div className="p-4 rounded-xl bg-[#101010] border border-[#26262B] space-y-2 font-mono text-[11px]">
                   <div className="text-[#F5F5F5] font-sans font-semibold text-xs">
@@ -955,7 +1117,6 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
                 </div>
               )}
 
-              {/* Persistent Restrictions (APE) */}
               {restrictions.length > 0 && (
                 <div className="p-4 rounded-xl bg-[#101010] border border-[#26262B] space-y-2">
                   <div className="flex items-center space-x-1.5 text-xs font-semibold text-[#F5F5F5]">
@@ -973,12 +1134,6 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
                       <div className="text-[10px]">{r.reason_code}</div>
                     </div>
                   ))}
-                </div>
-              )}
-
-              {!selectedTrace && !selectedTask && (
-                <div className="text-center text-[#71717A] py-8">
-                  Click any inline tool action or blocked notification in the conversation to inspect backend verification details.
                 </div>
               )}
             </div>

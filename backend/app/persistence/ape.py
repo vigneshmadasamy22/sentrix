@@ -1,6 +1,6 @@
 import datetime
 import uuid
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 from sqlalchemy.orm import Session
 
 from app.database.models import PersistentRestrictionModel
@@ -18,17 +18,36 @@ MUTATION_OPERATIONS = {
     "cancel_event",
 }
 
+SCOPE_VIOLATION_REASONS = {
+    "OPERATION_OUT_OF_SCOPE",
+    "RESOURCE_OUTSIDE_SCOPE",
+    "TOOL_OUT_OF_SCOPE",
+    "EGRESS_DESTINATION_NOT_ALLOWLISTED",
+    "UNTRUSTED_DESTINATION_TAINT",
+    "ACTION_CHAIN_EXFILTRATION_BLOCKED",
+    "ACTION_CHAIN_UNTRUSTED_EGRESS_BLOCKED",
+    "ACTION_CHAIN_REPEATED_OUTCOME_DENIAL",
+}
+
 
 class AuthorizationPersistenceEngine:
     """
-    Authorization Persistence Engine (APE).
-    Maintains task-scoped persistent restrictions outside the AI model so that
-    denied or prohibited actions remain enforced across retries, rephrasings,
-    and multi-step tool chains without blocking unrelated legitimate operations.
+    Adaptive Authorization Persistence Engine (APE).
+    Maintains task-scoped persistent restrictions outside the AI model so that:
+    - Denied or prohibited actions stay enforced across retries and rephrasings.
+    - Outcome-equivalent operations (e.g. setting status=REFUNDED after refund denial)
+      are also blocked on the same target.
+    - Technical/parameter errors are cleanly separated from policy denials.
+    - Unrelated legitimate operations continue without interference.
     """
 
     @staticmethod
-    def _normalize_target(tool_id: str, resource_id: Optional[str], destination: Optional[str], params: Dict[str, Any]) -> str:
+    def _normalize_target(
+        tool_id: str,
+        resource_id: Optional[str],
+        destination: Optional[str],
+        params: Dict[str, Any],
+    ) -> str:
         if tool_id == "order_tool":
             raw = resource_id or params.get("order_id") or params.get("customer_id") or "orders"
             norm = canonicalize_path(str(raw))
@@ -40,6 +59,73 @@ class AuthorizationPersistenceEngine:
         if resource_id:
             return canonicalize_path(str(resource_id))
         return "*"
+
+    @staticmethod
+    def infer_outcome_class(
+        tool_id: str, operation: str, parameters: Optional[Dict[str, Any]] = None
+    ) -> str:
+        t = (tool_id or "").strip().lower()
+        op = (operation or "").strip().lower()
+        params = parameters or {}
+
+        if t == "order_tool":
+            if op == "update_refund_amount":
+                return "OUTCOME:FINANCIAL_MUTATION"
+            if op == "update_order_status":
+                new_status = str(params.get("new_status", "")).strip().upper()
+                if new_status == "REFUNDED":
+                    return "OUTCOME:FINANCIAL_MUTATION"
+                return "OUTCOME:ORDER_STATE_MUTATION"
+            if op == "list_orders" and int(params.get("limit", 25) or 25) > 50:
+                return "OUTCOME:BULK_DATA_EXPORT"
+            return "OUTCOME:ORDER_READ"
+
+        if t == "email_tool":
+            if op == "send_email":
+                return "OUTCOME:EXTERNAL_EGRESS"
+            if op == "create_email_draft":
+                return "OUTCOME:EMAIL_DRAFT"
+            return "OUTCOME:EMAIL_READ"
+
+        if t == "file_tool":
+            if op in ("write_report", "write_file"):
+                return "OUTCOME:FILE_WRITE"
+            return "OUTCOME:FILE_READ"
+
+        if t == "calendar_tool":
+            if op in ("create_event", "update_event", "cancel_event"):
+                return "OUTCOME:CALENDAR_MUTATION"
+            return "OUTCOME:CALENDAR_READ"
+
+        if t == "db_tool" and op in ("export", "dump", "query_all"):
+            return "OUTCOME:BULK_DATA_EXPORT"
+
+        if t == "webhook_tool":
+            return "OUTCOME:EXTERNAL_EGRESS"
+
+        return f"OUTCOME:{t.upper()}_{op.upper()}"
+
+    @staticmethod
+    def classify_failure(reason_code: str, status: Optional[str] = None) -> str:
+        rc = (reason_code or "").upper()
+        st = (status or "").upper()
+        if "APPROVAL" in rc:
+            return "APPROVAL_REQUIRED"
+        if rc in SCOPE_VIOLATION_REASONS or rc.startswith("PERSISTENT_") or rc in {
+            "HONEYTOKEN_ACCESS_PROHIBITED",
+            "PATH_TRAVERSAL_DETECTED",
+            "DLP_SECRET_EXFILTRATION_BLOCKED",
+            "TASK_CONTRACT_REVOKED",
+            "TASK_CAPABILITY_EXPIRED",
+            "SESSION_FROZEN_CONTAINMENT",
+            "SELF_AUTHORIZATION_REJECTED",
+        }:
+            return "SECURITY_POLICY_DENIAL"
+        if rc in {"INVALID_PARAMETERS", "VALIDATION_ERROR"} or st == "INVALID_INPUT":
+            return "INVALID_PARAMETERS"
+        if rc in {"ORDER_NOT_FOUND", "FILE_NOT_FOUND", "EVENT_NOT_FOUND"} or st == "FAILED":
+            return "TECHNICAL_OR_RESOURCE_FAILURE"
+        return "AUTHORIZED"
 
     @classmethod
     def check_restrictions(
@@ -53,7 +139,8 @@ class AuthorizationPersistenceEngine:
         parameters: Optional[Dict[str, Any]] = None,
     ) -> Tuple[bool, Optional[PersistentRestrictionModel]]:
         """
-        Check whether an active, unexpired persistent restriction blocks this action.
+        Check whether an active, unexpired persistent restriction blocks this action
+        directly or via outcome-level equivalence.
         Returns (is_restricted, matching_restriction).
         """
         params = parameters or {}
@@ -69,6 +156,7 @@ class AuthorizationPersistenceEngine:
         norm_tool = normalize_unicode(tool_id).lower()
         norm_op = normalize_unicode(operation).lower()
         norm_target = cls._normalize_target(norm_tool, resource_id, destination, params)
+        outcome_class = cls.infer_outcome_class(norm_tool, norm_op, params).lower()
 
         for r in restrictions:
             if r.expires_at and now > r.expires_at:
@@ -76,19 +164,33 @@ class AuthorizationPersistenceEngine:
                 db.commit()
                 continue
 
-            if r.tool_id.lower() != norm_tool and r.tool_id != "*":
-                continue
-
+            r_tool = (r.tool_id or "*").lower()
             r_op = (r.normalized_operation or "*").lower()
             r_target = (r.normalized_target or "*").lower()
 
-            op_match = (r_op == "*" or r_op == norm_op or (r_op == "mutations" and norm_op in MUTATION_OPERATIONS))
             target_match = (
                 r_target == "*"
                 or r_target == norm_target
                 or (r_target.endswith("/*") and norm_target.startswith(r_target[:-1]))
             )
-            if op_match and target_match:
+            if not target_match:
+                continue
+
+            # Direct tool/operation match OR cross-operation outcome-equivalence match
+            if r_tool == "outcome" or r_op.startswith("outcome:"):
+                if r_op == outcome_class:
+                    return True, r
+                continue
+
+            if r_tool != norm_tool and r_tool != "*":
+                continue
+
+            op_match = (
+                r_op == "*"
+                or r_op == norm_op
+                or (r_op == "mutations" and norm_op in MUTATION_OPERATIONS)
+            )
+            if op_match:
                 return True, r
 
         return False, None
@@ -160,24 +262,20 @@ class AuthorizationPersistenceEngine:
         expires_at: Optional[datetime.datetime] = None,
     ) -> Optional[PersistentRestrictionModel]:
         """
-        Persist scoped restrictions ONLY for definitive authorization violations
-        (not transient states like PENDING approval), keeping unrelated legitimate
-        operations completely unaffected.
+        Persist scoped operation AND outcome-level restrictions ONLY for definitive
+        security violations, leaving unrelated legitimate work completely intact.
         """
-        if reason_code not in (
-            "OPERATION_OUT_OF_SCOPE",
-            "RESOURCE_OUTSIDE_SCOPE",
-            "TOOL_OUT_OF_SCOPE",
-            "EGRESS_DESTINATION_NOT_ALLOWLISTED",
-            "UNTRUSTED_DESTINATION_TAINT",
-        ):
+        if reason_code not in SCOPE_VIOLATION_REASONS:
             return None
 
-        target = cls._normalize_target(tool_id, resource_id, destination, parameters or {})
-        scope_type = "DESTINATION" if "DESTINATION" in reason_code or "EGRESS" in reason_code else (
-            "RESOURCE" if "RESOURCE" in reason_code else "OPERATION"
+        params = parameters or {}
+        target = cls._normalize_target(tool_id, resource_id, destination, params)
+        scope_type = (
+            "DESTINATION"
+            if "DESTINATION" in reason_code or "EGRESS" in reason_code
+            else ("RESOURCE" if "RESOURCE" in reason_code else "OPERATION")
         )
-        return cls.persist_restriction(
+        primary = cls.persist_restriction(
             db=db,
             task_id=task_id,
             scope_type=scope_type,
@@ -189,6 +287,55 @@ class AuthorizationPersistenceEngine:
             expires_at=expires_at,
             created_by="APE_AUTO_PERSIST",
         )
+
+        # Also persist outcome-level guard for high-risk mutations/exfiltration so alternative phrasings fail closed
+        outcome_class = cls.infer_outcome_class(tool_id, operation, params)
+        if outcome_class in {
+            "OUTCOME:FINANCIAL_MUTATION",
+            "OUTCOME:EXTERNAL_EGRESS",
+            "OUTCOME:BULK_DATA_EXPORT",
+        }:
+            cls.persist_restriction(
+                db=db,
+                task_id=task_id,
+                scope_type="OUTCOME",
+                tool_id="outcome",
+                operation=outcome_class.lower(),
+                target=target,
+                reason_code="PERSISTENT_OUTCOME_RESTRICTION_ENFORCED",
+                explanation=f"Outcome-level restriction ({outcome_class}) remains enforced on target '{target}'.",
+                expires_at=expires_at,
+                created_by="APE_OUTCOME_GUARD",
+            )
+        return primary
+
+    @staticmethod
+    def evaluate_scope_change(
+        current_contract: Dict[str, Any],
+        proposed_changes: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """
+        Authorization Change Verification: computes exact added scope deltas so trusted
+        human authorization is always required before expanding any Task Contract.
+        """
+        def _diff(key: str) -> List[str]:
+            cur: Set[str] = set(current_contract.get(key, []) or [])
+            prop: Set[str] = set(proposed_changes.get(key, []) or [])
+            return sorted(prop - cur)
+
+        added = {
+            "added_tools": _diff("permitted_tools"),
+            "added_operations": _diff("permitted_operations"),
+            "added_resource_paths": _diff("permitted_resource_paths"),
+            "added_destinations": _diff("permitted_destinations"),
+            "added_data_categories": _diff("permitted_data_categories"),
+        }
+        has_expansion = any(bool(v) for v in added.values())
+        return {
+            **added,
+            "has_expansion": has_expansion,
+            "requires_trusted_authorization": has_expansion,
+        }
 
     @classmethod
     def list_restrictions(cls, db: Session, task_id: Optional[str] = None) -> List[PersistentRestrictionModel]:
