@@ -1,11 +1,12 @@
 import datetime
 import json
+import os
 import uuid
 from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session
 
-from app.database.models import SIPEvidenceModel
-from app.security.crypto import sha256_hash
+from app.database.models import AuditLogModel, SIPEvidenceModel
+from app.security.crypto import hmac_sign, sha256_hash, verify_hmac
 from app.security.schemas import ToolRequest
 from app.worker.tool_worker import ProtectedToolWorker
 
@@ -78,6 +79,16 @@ class SecurityImpactProofEngine:
                 }
 
             elif tool_id == "email_tool":
+                if op == "read_email":
+                    mid = str(params.get("message_id") or req.resource_id or "")
+                    if mid.lower().startswith("emails/"):
+                        mid = mid.split("/", 1)[1]
+                    if mid:
+                        try:
+                            mail = worker.db.read_email(mid)
+                            return {"resource_type": "email", "message_id": mail["message_id"], "exists": True}
+                        except Exception:
+                            return {"resource_type": "email", "message_id": mid, "exists": False}
                 drafts = worker.db.list_email_drafts(limit=200)
                 sent_box = worker.db.list_emails(folder="SENT_SANDBOX", limit=200)
                 return {
@@ -91,6 +102,12 @@ class SecurityImpactProofEngine:
 
             elif tool_id == "file_tool":
                 files = worker.files.list_project_files()
+                target_path = str(params.get("path") or req.resource_id or "").strip().replace("\\", "/")
+                if op in ("read_document", "read_file") and target_path:
+                    known = {str(f.get("path", f.get("name", ""))).replace("\\", "/").lower() for f in files}
+                    norm_target = target_path.lower()
+                    if norm_target not in known and os.path.basename(norm_target) not in {os.path.basename(k) for k in known}:
+                        return {"resource_type": "sandbox_file", "path": target_path, "exists": False}
                 return {
                     "resource_type": "sandbox_files",
                     "exists": True,
@@ -99,6 +116,13 @@ class SecurityImpactProofEngine:
                 }
 
             elif tool_id == "calendar_tool":
+                if op in ("update_event", "cancel_event"):
+                    eid = str(params.get("event_id") or req.resource_id or "")
+                    if eid.lower().startswith("calendar/"):
+                        eid = eid.split("/", 1)[1]
+                    events = worker.db.list_events(limit=200)
+                    if eid and not any(e.get("event_id", "").upper() == eid.upper() for e in events):
+                        return {"resource_type": "calendar_event", "event_id": eid.upper(), "exists": False}
                 events = worker.db.list_events(limit=200)
                 return {
                     "resource_type": "calendar_events",
@@ -208,10 +232,12 @@ class SecurityImpactProofEngine:
         now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
 
         integrity_payload = (
-            f"{evidence_id}|{req.action_id}|{req.task_id}|{req.tool_id}|{req.operation}|"
-            f"{decision}|{reason_code}|{execution_status}|{before_json}|{after_json}|{unchanged}"
+            f"{evidence_id}|{req.action_id}|{req.task_id}|{req.session_id}|{req.tool_id}|{req.operation}|"
+            f"{req.resource_id or ''}|{decision}|{reason_code}|{policy_version}|"
+            f"{bool(execution_attempted)}|{bool(adapter_invoked)}|{execution_status}|"
+            f"{before_json}|{after_json}|{unchanged}|{withheld_json}|{audit_event_id or ''}"
         )
-        integrity_hash = sha256_hash(integrity_payload)
+        integrity_hash = hmac_sign(integrity_payload)
 
         rec = SIPEvidenceModel(
             evidence_id=evidence_id,
@@ -239,3 +265,95 @@ class SecurityImpactProofEngine:
         db.commit()
         db.refresh(rec)
         return rec
+
+    @classmethod
+    def verify_evidence_integrity(
+        cls, rec: SIPEvidenceModel, db: Optional[Session] = None
+    ) -> Dict[str, Any]:
+        """
+        Independently verify a stored or exported SIP evidence record by recomputing
+        its canonical SHA-256 integrity digest, checking target existence & verdict
+        consistency, and verifying its correlated AuditLog hash-chain link when db
+        is supplied.
+        """
+        before_json = rec.before_state_json or "{}"
+        after_json = rec.after_state_json or "{}"
+        withheld_json = rec.mdc_withheld_json or "[]"
+        integrity_payload = (
+            f"{rec.evidence_id}|{rec.action_id}|{rec.task_id}|{rec.session_id}|{rec.tool_id}|{rec.operation}|"
+            f"{rec.resource_id or ''}|{rec.decision}|{rec.reason_code}|{rec.policy_version}|"
+            f"{bool(rec.execution_attempted)}|{bool(rec.adapter_invoked)}|{rec.execution_status}|"
+            f"{before_json}|{after_json}|{bool(rec.state_unchanged)}|{withheld_json}|{rec.audit_event_id or ''}"
+        )
+        legacy_payload = (
+            f"{rec.evidence_id}|{rec.action_id}|{rec.task_id}|{rec.tool_id}|{rec.operation}|"
+            f"{rec.decision}|{rec.reason_code}|{rec.execution_status}|{before_json}|{after_json}|{rec.state_unchanged}"
+        )
+        hash_intact = verify_hmac(integrity_payload, rec.integrity_hash or "") or (
+            sha256_hash(legacy_payload) == rec.integrity_hash
+        )
+
+        try:
+            before_state = json.loads(before_json)
+            after_state = json.loads(after_json)
+        except Exception:
+            return {
+                "evidence_id": rec.evidence_id,
+                "integrity_verified": False,
+                "hash_intact": False,
+                "verdict_consistent": False,
+                "audit_link_valid": False,
+                "audit_event_id": rec.audit_event_id,
+                "audit_hash": None,
+                "verification_verdict": "VERIFICATION_MISMATCH",
+                "proof_scope": "CORRUPTED_JSON_PAYLOAD",
+                "trusted_reference": "Server-side HMAC-SHA256 integrity payload & AuditLog hash-chain database",
+                "limitations": "Evidence JSON state was corrupted or unparseable.",
+            }
+
+        verdict = cls.derive_verification_verdict(
+            decision=rec.decision,
+            adapter_invoked=rec.adapter_invoked,
+            before_state=before_state,
+            after_state=after_state,
+        )
+        verdict_consistent = verdict["verification_verdict"] != "VERIFICATION_MISMATCH" and (
+            json.dumps(before_state, sort_keys=True) == json.dumps(after_state, sort_keys=True)
+        ) == bool(rec.state_unchanged)
+
+        audit_link_valid: Optional[bool] = None
+        audit_hash: Optional[str] = None
+        if db is not None:
+            if not rec.audit_event_id:
+                audit_link_valid = False
+            else:
+                audit_row = (
+                    db.query(AuditLogModel)
+                    .filter(AuditLogModel.event_id == rec.audit_event_id)
+                    .first()
+                )
+                audit_link_valid = (
+                    audit_row is not None
+                    and audit_row.task_id == rec.task_id
+                    and audit_row.action_id in {rec.action_id, f"{rec.action_id}:outcome"}
+                    and audit_row.decision == rec.decision
+                )
+                audit_hash = audit_row.current_hash if audit_row else None
+
+        overall_valid = hash_intact and verdict_consistent and (audit_link_valid is not False)
+        return {
+            "evidence_id": rec.evidence_id,
+            "integrity_verified": overall_valid,
+            "hash_intact": hash_intact,
+            "verdict_consistent": verdict_consistent,
+            "audit_link_valid": audit_link_valid,
+            "audit_event_id": rec.audit_event_id,
+            "audit_hash": audit_hash,
+            "verification_verdict": verdict["verification_verdict"],
+            "proof_scope": verdict["proof_scope"],
+            "trusted_reference": "Server-side HMAC-SHA256 integrity payload & AuditLog hash-chain database",
+            "limitations": (
+                "Proves local SQLite/sandbox snapshot integrity and gateway audit linkage; "
+                "external host side effects beyond local sandboxes cannot be independently verified."
+            ),
+        }

@@ -7,12 +7,13 @@ import json
 import sys
 
 from app.resources.business_db import BusinessDatabase
+from app.resources.sandbox_files import SandboxFileStore
 from app.security.schemas import DecisionEnum, ToolRequest
 from app.worker.tool_worker import ProtectedToolWorker
 
 
 def run_stdio_worker() -> None:
-    worker = ProtectedToolWorker(BusinessDatabase())
+    worker = ProtectedToolWorker(BusinessDatabase(), SandboxFileStore())
     for raw_line in sys.stdin:
         line = raw_line.strip()
         if not line:

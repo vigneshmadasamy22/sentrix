@@ -108,7 +108,15 @@ app.add_middleware(
     allow_origins=_allowed_origins,
     allow_credentials=_allow_creds,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "Authorization", "X-Agent-Token", "X-Agent-Id", "X-Principal-Role"],
+    allow_headers=[
+        "Content-Type",
+        "Authorization",
+        "X-Agent-Token",
+        "X-Agent-Id",
+        "X-Principal-Role",
+        "X-Operator-Token",
+        "X-Bootstrap-Secret",
+    ],
 )
 
 

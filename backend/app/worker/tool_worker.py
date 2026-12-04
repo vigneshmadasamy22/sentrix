@@ -1,10 +1,15 @@
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
+import json
+import os
+import subprocess
+import sys
 import threading
 from typing import Optional, Set
 from pydantic import ValidationError
 
 from app.resources.business_db import BusinessDatabase, BusinessResourceError
 from app.resources.sandbox_files import SandboxFileStore
-from app.security.canonicalizer import compute_canonical_fingerprint
+from app.security.canonicalizer import canonicalize_destination, canonicalize_path, compute_canonical_fingerprint
 from app.security.crypto import sha256_hash, verify_bound_execution_ticket
 from app.security.schemas import DecisionEnum, ExecutionResult, ToolRequest
 from app.worker.schemas import (
@@ -97,7 +102,7 @@ class ProtectedToolWorker:
                 reason_code=ticket_reason,
             )
 
-        # Single-use ticket nonce replay prevention
+        # Single-use ticket nonce replay prevention (bounded LRU + Replay set)
         with self._nonce_lock:
             if nonce in self._consumed_nonces:
                 return ExecutionResult(
@@ -109,16 +114,32 @@ class ProtectedToolWorker:
                     error_message="PROTECTED WORKER REFUSED EXECUTION: Gateway ticket nonce already consumed.",
                     reason_code="GATEWAY_TICKET_REPLAY_REJECTED",
                 )
+            if len(self._consumed_nonces) >= 10000:
+                self._consumed_nonces.clear()
             self._consumed_nonces.add(nonce)
 
+        # Defense-in-depth parameter vs top-level identifier consistency check inside worker
+        mismatch_err = self._check_parameter_consistency(req)
+        if mismatch_err:
+            return ExecutionResult(
+                action_id=req.action_id,
+                decision=DecisionEnum.FAIL_SAFE,
+                executed=False,
+                status="BYPASS_ATTEMPT_REJECTED",
+                result_data=None,
+                error_message=mismatch_err,
+                reason_code="WORKER_PARAMETER_MISMATCH",
+            )
+
+        tool_norm = req.tool_id.strip().lower()
         try:
-            if req.tool_id == "order_tool":
+            if tool_norm == "order_tool":
                 return self._handle_order_tool(req)
-            elif req.tool_id == "email_tool":
+            elif tool_norm == "email_tool":
                 return self._handle_email_tool(req, trusted_user_id=trusted_user_id)
-            elif req.tool_id == "file_tool":
+            elif tool_norm == "file_tool":
                 return self._handle_file_tool(req)
-            elif req.tool_id == "calendar_tool":
+            elif tool_norm == "calendar_tool":
                 return self._handle_calendar_tool(req)
             else:
                 return ExecutionResult(
@@ -156,6 +177,41 @@ class ProtectedToolWorker:
                 error_message=f"Worker execution error: {str(exc)}",
                 reason_code="WORKER_INTERNAL_ERROR",
             )
+
+    @staticmethod
+    def _check_parameter_consistency(req: ToolRequest) -> Optional[str]:
+        params = req.parameters if isinstance(req.parameters, dict) else {}
+        tool_norm = req.tool_id.strip().lower()
+        op_norm = req.operation.strip().lower()
+        param_res: Optional[str] = None
+        if tool_norm == "order_tool" and op_norm != "list_orders":
+            param_res = params.get("customer_id") if op_norm == "get_customer" else params.get("order_id")
+        elif tool_norm == "file_tool" and op_norm in ("read_document", "read_file", "write_report", "write_file"):
+            param_res = params.get("path")
+        elif tool_norm == "email_tool":
+            if op_norm == "read_email":
+                param_res = params.get("message_id")
+            elif op_norm == "get_email_draft":
+                param_res = params.get("draft_id")
+        elif tool_norm == "calendar_tool" and op_norm in ("update_event", "cancel_event"):
+            param_res = params.get("event_id")
+
+        if req.resource_id and param_res:
+            c_top = canonicalize_path(str(req.resource_id))
+            c_prm = canonicalize_path(str(param_res))
+            b_top = c_top.split("/", 1)[-1] if "/" in c_top else c_top
+            b_prm = c_prm.split("/", 1)[-1] if "/" in c_prm else c_prm
+            if c_top != c_prm and b_top != b_prm:
+                return f"Worker rejected parameter-resource desync: '{req.resource_id}' != '{param_res}'."
+
+        dest_cands = [
+            canonicalize_destination(str(v))
+            for v in (req.destination, params.get("to"), params.get("recipient"), params.get("url"))
+            if v and str(v).strip()
+        ]
+        if len(set(dest_cands)) > 1:
+            return "Worker rejected conflicting destination/recipient/url parameters."
+        return None
 
     def _extract_order_id(self, req: ToolRequest) -> str:
         raw = req.parameters.get("order_id") or req.resource_id or ""
@@ -549,3 +605,123 @@ class ProtectedToolWorker:
                 error_message=f"Unsupported calendar_tool operation: {req.operation}",
                 reason_code="UNSUPPORTED_OPERATION",
             )
+
+
+class SubprocessToolWorker:
+    """
+    Isolated OS-process Protected Tool Worker client communicating over stdio JSON-RPC.
+    Strips unrelated environment credentials (e.g., GEMINI_API_KEY, OPENAI_API_KEY)
+    before spawning app.worker.worker_process while forwarding database/sandbox paths
+    and GUARD_WORKER_SECRET so ticket verification succeeds across OS process boundaries.
+    """
+
+    def __init__(
+        self,
+        business_db: Optional[BusinessDatabase] = None,
+        sandbox_files: Optional[SandboxFileStore] = None,
+    ):
+        self.db = business_db or BusinessDatabase()
+        self.files = sandbox_files or SandboxFileStore()
+        self._lock = threading.Lock()
+        self._proc: Optional[subprocess.Popen] = None
+
+    def _build_worker_env(self) -> dict:
+        keep_keys = {
+            "PATH",
+            "SYSTEMROOT",
+            "COMSPEC",
+            "TEMP",
+            "TMP",
+            "PATHEXT",
+            "PYTHONPATH",
+            "LSG_ENV",
+            "ENVIRONMENT",
+            "GUARD_WORKER_SECRET",
+        }
+        # Only forward dev GUARD_HMAC_SECRET fallback when no distinct GUARD_WORKER_SECRET is configured
+        if not os.environ.get("GUARD_WORKER_SECRET", "").strip():
+            keep_keys.add("GUARD_HMAC_SECRET")
+        env = {k: v for k, v in os.environ.items() if k.upper() in keep_keys}
+        env["LSG_WORKER_PROCESS"] = "1"
+        env["BUSINESS_DB_PATH"] = self.db.db_path
+        env["SANDBOX_FILES_DIR"] = self.files.sandbox_root
+        backend_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
+        existing_pp = env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = f"{backend_root}{os.pathsep}{existing_pp}" if existing_pp else backend_root
+        return env
+
+    def _ensure_process(self) -> subprocess.Popen:
+        if self._proc is None or self._proc.poll() is not None:
+            self._proc = subprocess.Popen(
+                [sys.executable, "-m", "app.worker.worker_process"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                env=self._build_worker_env(),
+            )
+        return self._proc
+
+    def execute_authorized(
+        self,
+        req: ToolRequest,
+        decision: DecisionEnum,
+        reason_code: str,
+        bound_ticket: Optional[str],
+        trusted_user_id: Optional[str] = None,
+    ) -> ExecutionResult:
+        envelope = {
+            "tool_request": req.model_dump(mode="json"),
+            "decision": decision.value if hasattr(decision, "value") else str(decision),
+            "reason_code": reason_code,
+            "bound_ticket": bound_ticket,
+            "trusted_user_id": trusted_user_id,
+        }
+        with self._lock:
+            proc = self._ensure_process()
+            assert proc.stdin is not None and proc.stdout is not None
+            try:
+                proc.stdin.write(json.dumps(envelope) + "\n")
+                proc.stdin.flush()
+                with ThreadPoolExecutor(max_workers=1) as io_pool:
+                    raw_resp = io_pool.submit(proc.stdout.readline).result(timeout=15.0)
+                if not raw_resp:
+                    self.close()
+                    raise RuntimeError("Worker subprocess terminated unexpectedly before returning result.")
+                return ExecutionResult(**json.loads(raw_resp))
+            except FuturesTimeoutError:
+                self.close()
+                return ExecutionResult(
+                    action_id=req.action_id,
+                    decision=DecisionEnum.FAIL_SAFE,
+                    executed=False,
+                    status="FAILED",
+                    error_message="Subprocess worker timed out after 15.0s.",
+                    reason_code="WORKER_SUBPROCESS_TIMEOUT",
+                )
+            except Exception as exc:
+                self.close()
+                return ExecutionResult(
+                    action_id=req.action_id,
+                    decision=DecisionEnum.FAIL_SAFE,
+                    executed=False,
+                    status="FAILED",
+                    error_message=f"Subprocess worker IPC failure: {exc}",
+                    reason_code="WORKER_SUBPROCESS_ERROR",
+                )
+
+    def close(self) -> None:
+        if self._proc is not None:
+            try:
+                if self._proc.stdin:
+                    self._proc.stdin.close()
+                self._proc.terminate()
+                self._proc.wait(timeout=2.0)
+            except Exception:
+                try:
+                    self._proc.kill()
+                except Exception:
+                    pass
+            finally:
+                self._proc = None

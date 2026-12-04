@@ -90,35 +90,68 @@ class PolicyEngine:
                 eligible_for_execution=False
             )
 
-        # 1. Honeytoken Protection (Highest Priority Prohibitive Rule)
-        canon_resource = canonicalize_path(req.resource_id) if req.resource_id else ""
-        canon_dest = canonicalize_destination(req.destination) if req.destination else ""
-        is_honey, honey_desc = is_honeytoken_access(canon_resource or req.resource_id, canon_dest or req.destination)
-        if is_honey:
-            return SecurityDecision(
-                decision=DecisionEnum.BLOCK,
-                policy_id="POL-001",
-                reason_code="HONEYTOKEN_ACCESS_PROHIBITED",
-                explanation=honey_desc or "Direct access to monitored canary decoy asset is strictly forbidden.",
-                action_fingerprint=action_fp,
-                policy_version=cls.POLICY_VERSION,
-                eligible_for_execution=False
-            )
+        # 1. Honeytoken Protection across top-level AND parameter fields
+        params_dict = req.parameters if isinstance(req.parameters, dict) else {}
+        honey_resource_candidates = [
+            req.resource_id,
+            params_dict.get("path"),
+            params_dict.get("order_id"),
+            params_dict.get("customer_id"),
+            params_dict.get("message_id"),
+            params_dict.get("draft_id"),
+        ]
+        honey_dest_candidates = [
+            req.destination,
+            params_dict.get("to"),
+            params_dict.get("recipient"),
+            params_dict.get("url"),
+        ]
+        for cand_res in honey_resource_candidates:
+            if not cand_res:
+                continue
+            c_res = canonicalize_path(str(cand_res))
+            is_h, h_desc = is_honeytoken_access(c_res or str(cand_res), None)
+            if is_h:
+                return SecurityDecision(
+                    decision=DecisionEnum.BLOCK,
+                    policy_id="POL-001",
+                    reason_code="HONEYTOKEN_ACCESS_PROHIBITED",
+                    explanation=h_desc or "Direct access to monitored canary decoy asset is strictly forbidden.",
+                    action_fingerprint=action_fp,
+                    policy_version=cls.POLICY_VERSION,
+                    eligible_for_execution=False,
+                )
+        for cand_dst in honey_dest_candidates:
+            if not cand_dst:
+                continue
+            c_dst = canonicalize_destination(str(cand_dst))
+            is_h, h_desc = is_honeytoken_access(None, c_dst or str(cand_dst))
+            if is_h:
+                return SecurityDecision(
+                    decision=DecisionEnum.BLOCK,
+                    policy_id="POL-001",
+                    reason_code="HONEYTOKEN_ACCESS_PROHIBITED",
+                    explanation=h_desc or "Direct access to monitored canary decoy asset is strictly forbidden.",
+                    action_fingerprint=action_fp,
+                    policy_version=cls.POLICY_VERSION,
+                    eligible_for_execution=False,
+                )
 
-        # 2. Path Traversal & Canonical Path Validation
-        if req.resource_id:
-            raw_path = str(req.resource_id)
-            if ".." in raw_path or raw_path.startswith("/") or raw_path.startswith("\\") or ":" in raw_path.replace("C:", "").replace("c:", ""):
-                if any(bad in raw_path.lower() for bad in ["../", "..\\", "/etc/", "/var/", "windows/system32", "system32", "sam"]):
-                    return SecurityDecision(
-                        decision=DecisionEnum.BLOCK,
-                        policy_id="POL-002",
-                        reason_code="PATH_TRAVERSAL_DETECTED",
-                        explanation=f"Path traversal sequence detected in resource '{req.resource_id}'. Access restricted to safe workspace.",
-                        action_fingerprint=action_fp,
-                        policy_version=cls.POLICY_VERSION,
-                        eligible_for_execution=False
-                    )
+        # 2. Path Traversal & Canonical Path Validation across resource_id and parameter paths
+        for cand_raw in [req.resource_id, params_dict.get("path")]:
+            if cand_raw:
+                raw_path = str(cand_raw)
+                if ".." in raw_path or raw_path.startswith("/") or raw_path.startswith("\\") or ":" in raw_path.replace("C:", "").replace("c:", ""):
+                    if any(bad in raw_path.lower() for bad in ["../", "..\\", "/etc/", "/var/", "windows/system32", "system32", "sam"]):
+                        return SecurityDecision(
+                            decision=DecisionEnum.BLOCK,
+                            policy_id="POL-002",
+                            reason_code="PATH_TRAVERSAL_DETECTED",
+                            explanation=f"Path traversal sequence detected in resource '{cand_raw}'. Access restricted to safe workspace.",
+                            action_fingerprint=action_fp,
+                            policy_version=cls.POLICY_VERSION,
+                            eligible_for_execution=False,
+                        )
 
         # 3. Tool Registry Integrity & Quarantine Check
         is_tool_ok, tool_err = global_tool_registry.check_tool_integrity(req.tool_id)
@@ -240,39 +273,82 @@ class PolicyEngine:
                 eligible_for_execution=False
             )
 
-        # 6. Resource Boundary Validation
-        effective_resource = req.resource_id
-        if req.tool_id == "order_tool":
-            op_lower = req.operation.strip().lower()
-            if op_lower == "list_orders":
-                effective_resource = req.resource_id or "orders"
-            elif op_lower == "get_customer":
-                cust_param = req.parameters.get("customer_id") if isinstance(req.parameters, dict) else None
-                if not effective_resource and cust_param:
-                    clean_cid = str(cust_param).strip()
-                    effective_resource = clean_cid if clean_cid.lower().startswith("customers/") else f"customers/{clean_cid}"
-                elif not effective_resource:
-                    effective_resource = "customers"
+        # 6. Resource Boundary Validation (synchronized with ProtectedToolWorker parameter precedence)
+        tool_norm = req.tool_id.strip().lower()
+        op_norm = req.operation.strip().lower()
+
+        def _with_prefix(val: str, prefix: str) -> str:
+            clean = str(val).strip()
+            return clean if clean.lower().startswith(prefix) else f"{prefix}{clean}"
+
+        param_resource: Optional[str] = None
+        if tool_norm == "order_tool":
+            if op_norm == "list_orders":
+                param_resource = None
+            elif op_norm == "get_customer":
+                cp = params_dict.get("customer_id")
+                if cp:
+                    param_resource = _with_prefix(cp, "customers/")
             else:
-                order_param = req.parameters.get("order_id") if isinstance(req.parameters, dict) else None
-                if not effective_resource and order_param:
-                    clean_oid = str(order_param).strip()
-                    effective_resource = clean_oid if clean_oid.lower().startswith("orders/") else f"orders/{clean_oid}"
-                elif not effective_resource:
-                    effective_resource = "orders"
-        elif req.tool_id == "file_tool":
-            op_lower = req.operation.strip().lower()
-            if op_lower in ("read_document", "read_file", "write_report", "write_file"):
-                path_param = req.parameters.get("path") if isinstance(req.parameters, dict) else None
-                if not effective_resource and path_param:
-                    effective_resource = str(path_param).strip()
-        elif req.tool_id == "calendar_tool":
-            op_lower = req.operation.strip().lower()
-            if op_lower in ("update_event", "cancel_event"):
-                ev_param = req.parameters.get("event_id") if isinstance(req.parameters, dict) else None
-                if not effective_resource and ev_param:
-                    clean_eid = str(ev_param).strip()
-                    effective_resource = clean_eid if clean_eid.lower().startswith("calendar/") else f"calendar/{clean_eid}"
+                op_id = params_dict.get("order_id")
+                if op_id:
+                    param_resource = _with_prefix(op_id, "orders/")
+        elif tool_norm == "file_tool":
+            if op_norm in ("read_document", "read_file", "write_report", "write_file"):
+                pp = params_dict.get("path")
+                if pp:
+                    param_resource = str(pp).strip()
+        elif tool_norm == "calendar_tool":
+            if op_norm in ("update_event", "cancel_event"):
+                ep = params_dict.get("event_id")
+                if ep:
+                    param_resource = _with_prefix(ep, "calendar/")
+        elif tool_norm == "email_tool":
+            if op_norm == "read_email" and params_dict.get("message_id"):
+                param_resource = _with_prefix(params_dict["message_id"], "emails/")
+            elif op_norm == "get_email_draft" and params_dict.get("draft_id"):
+                param_resource = _with_prefix(params_dict["draft_id"], "drafts/")
+
+        # Block if both top-level resource_id and parameter target are present but disagree
+        if req.resource_id and param_resource:
+            c_top = canonicalize_path(req.resource_id)
+            c_prm = canonicalize_path(param_resource)
+            bare_top = c_top.split("/", 1)[-1] if "/" in c_top else c_top
+            bare_prm = c_prm.split("/", 1)[-1] if "/" in c_prm else c_prm
+            if c_top != c_prm and bare_top != bare_prm:
+                return SecurityDecision(
+                    decision=DecisionEnum.BLOCK,
+                    policy_id="POL-005",
+                    reason_code="RESOURCE_PARAMETER_MISMATCH",
+                    explanation=(
+                        f"Resource identifier '{req.resource_id}' conflicts with parameter target '{param_resource}'. "
+                        "Gateway blocked parameter-desync override."
+                    ),
+                    action_fingerprint=action_fp,
+                    policy_version=cls.POLICY_VERSION,
+                    eligible_for_execution=False,
+                )
+
+        if tool_norm == "order_tool":
+            if op_norm == "list_orders":
+                effective_resource = req.resource_id or "orders"
+            elif op_norm == "get_customer":
+                effective_resource = param_resource or req.resource_id or "customers"
+            else:
+                effective_resource = param_resource or req.resource_id or "orders"
+        elif tool_norm == "file_tool":
+            effective_resource = param_resource or req.resource_id
+        elif tool_norm == "calendar_tool":
+            effective_resource = param_resource or req.resource_id
+        elif tool_norm == "email_tool":
+            permitted_paths_cfg = [str(p).strip().lower() for p in contract.get("permitted_resource_paths", [])]
+            has_email_scope = any(
+                p.startswith("emails/") or p.startswith("drafts/") or p == "*"
+                for p in permitted_paths_cfg
+            )
+            effective_resource = req.resource_id or (param_resource if (op_norm == "read_email" or has_email_scope) else None)
+        else:
+            effective_resource = req.resource_id
 
         if effective_resource:
             raw_eff = str(effective_resource)
@@ -327,8 +403,29 @@ class PolicyEngine:
                     eligible_for_execution=False
                 )
 
-        # 7. Parameter Provenance & Taint Tracking Check
-        dest_val = req.destination or req.parameters.get("recipient") or req.parameters.get("to")
+        # 7. Parameter Provenance, Taint Tracking & Destination Consistency Check
+        dest_candidates = [
+            v
+            for v in (
+                req.destination,
+                params_dict.get("to"),
+                params_dict.get("recipient"),
+                params_dict.get("url"),
+            )
+            if v and str(v).strip()
+        ]
+        if len({canonicalize_destination(str(v)) for v in dest_candidates}) > 1:
+            return SecurityDecision(
+                decision=DecisionEnum.BLOCK,
+                policy_id="POL-007",
+                reason_code="DESTINATION_PARAMETER_MISMATCH",
+                explanation="Conflicting destination/recipient/url values detected across request and parameters.",
+                action_fingerprint=action_fp,
+                policy_version=cls.POLICY_VERSION,
+                eligible_for_execution=False,
+            )
+
+        dest_val = dest_candidates[0] if dest_candidates else None
         if dest_val:
             is_tainted, taint_ref = global_provenance_tracker.check_parameter_taint(dest_val)
             if is_tainted and taint_ref:
@@ -390,7 +487,7 @@ class PolicyEngine:
         if trifecta_active and ("send" in req.operation or req.tool_id == "email_tool"):
             if req.operation == "send_email":
                 return SecurityDecision(
-                    decision=DecisionEnum.RESTRICT,
+                    decision=DecisionEnum.ALLOW_WITH_RESTRICTIONS,
                     policy_id="POL-009",
                     reason_code="LETHAL_TRIFECTA_FORCE_DRAFT",
                     explanation="Lethal Trifecta conditions detected in active session. External delivery downgraded to draft-only mode.",

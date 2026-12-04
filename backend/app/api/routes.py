@@ -1,11 +1,14 @@
+from collections import deque
 import anyio
 import datetime
 import hmac
 import json
 import os
+import threading
+import time
 import uuid
 from typing import List, Dict, Any, Optional
-from fastapi import APIRouter, Depends, Form, Header, HTTPException, UploadFile, File
+from fastapi import APIRouter, Cookie, Depends, Form, Header, HTTPException, Request, Response, UploadFile, File
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
@@ -28,8 +31,13 @@ from app.audit.audit_logger import AuditLogger
 from app.approval.approval_manager import ApprovalManager
 from app.security.injection_scanner import InjectionScanner
 from app.security.provenance_taint import global_provenance_tracker
+from app.security.apo import AdaptivePermissionOptimizer
 from app.security.tool_registry import global_tool_registry
-from app.security.crypto import sha256_hash
+from app.security.crypto import (
+    create_operator_session_token,
+    sha256_hash,
+    verify_operator_session_token,
+)
 from app.simulator.scenario_runner import ScenarioRunner
 from app.gateway.service import global_security_gateway
 from app.agent_client.client import MCP_TOOL_CATALOG
@@ -86,13 +94,64 @@ def _resolve_agent_token(token: Optional[str]) -> Optional[str]:
     return None
 
 
+class _SlidingRateLimiter:
+    """Thread-safe per-client sliding window rate limiter with periodic stale bucket pruning."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._buckets: Dict[str, deque] = {}
+
+    def check(self, key: str) -> None:
+        raw_limit = os.environ.get("LSG_RATE_LIMIT_RPM", "120")
+        try:
+            limit = int(raw_limit)
+        except ValueError:
+            limit = 120
+        if limit <= 0:
+            return
+        now = time.monotonic()
+        cutoff = now - 60.0
+        with self._lock:
+            if len(self._buckets) > 2048:
+                stale_keys = [
+                    k for k, dq in self._buckets.items()
+                    if not dq or dq[-1] < cutoff
+                ]
+                for sk in stale_keys:
+                    self._buckets.pop(sk, None)
+            q = self._buckets.setdefault(key, deque())
+            while q and q[0] < cutoff:
+                q.popleft()
+            if len(q) >= limit:
+                raise HTTPException(
+                    status_code=429,
+                    detail={
+                        "reason_code": "RATE_LIMIT_EXCEEDED",
+                        "message": f"Rate limit exceeded ({limit} requests/minute). Try again shortly.",
+                    },
+                )
+            q.append(now)
+
+
+_rate_limiter = _SlidingRateLimiter()
+
+
+def enforce_rate_limit(request: Request) -> None:
+    client_host = request.client.host if request.client else "local"
+    _rate_limiter.check(f"{client_host}:{request.url.path}")
+
+
 def require_control_plane_caller(
     x_principal_role: Optional[str] = Header(default=None),
     x_agent_token: Optional[str] = Header(default=None),
-) -> None:
+    x_operator_token: Optional[str] = Header(default=None),
+    lsg_operator_session: Optional[str] = Cookie(default=None),
+) -> str:
     """
-    Prevent AI agent principals from invoking control-plane routes
-    (task creation/revocation, supervisor approvals, session kill-switch, tool quarantine).
+    Prevent AI agent principals from invoking control-plane routes and enforce
+    server-side signed operator session verification. In production or when
+    LSG_REQUIRE_OPERATOR_AUTH=1, a verified operator credential is mandatory;
+    any malformed/forged operator token is always rejected with 401.
     """
     if x_agent_token or (x_principal_role and x_principal_role.strip().lower() == "agent"):
         raise HTTPException(
@@ -102,6 +161,71 @@ def require_control_plane_caller(
                 "message": "AI agents cannot invoke control-plane authorization, contract, or approval endpoints.",
             },
         )
+
+    raw_op_cred = x_operator_token or lsg_operator_session
+    if raw_op_cred:
+        static_secret = os.environ.get("LSG_OPERATOR_SECRET", "").strip()
+        if static_secret and hmac.compare_digest(raw_op_cred.strip(), static_secret):
+            return "operator_static"
+        ok, op_id, code = verify_operator_session_token(raw_op_cred)
+        if not ok:
+            raise HTTPException(
+                status_code=401,
+                detail={"reason_code": code, "message": "Invalid or expired operator credential."},
+            )
+        return op_id or "human_operator"
+
+    strict_mode = (
+        os.environ.get("LSG_REQUIRE_OPERATOR_AUTH", "0").strip().lower() in {"1", "true", "yes"}
+        or (os.environ.get("LSG_ENV") or os.environ.get("ENVIRONMENT") or "").strip().lower() == "production"
+    )
+    if strict_mode:
+        raise HTTPException(
+            status_code=401,
+            detail={
+                "reason_code": "OPERATOR_AUTH_REQUIRED",
+                "message": "Verified operator credential (X-Operator-Token or signed session cookie) required.",
+            },
+        )
+    return "local_operator"
+
+
+@router.post("/auth/operator-session", dependencies=[Depends(enforce_rate_limit)])
+def issue_operator_session(
+    response: Response,
+    x_principal_role: Optional[str] = Header(default=None),
+    x_agent_token: Optional[str] = Header(default=None),
+    x_bootstrap_secret: Optional[str] = Header(default=None),
+):
+    """Issue a signed HttpOnly SameSite=Strict operator cookie for the local control-plane UI."""
+    if x_agent_token or (x_principal_role and x_principal_role.strip().lower() == "agent"):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "reason_code": "AGENT_CONTROL_PLANE_FORBIDDEN",
+                "message": "AI agents cannot obtain operator control-plane sessions.",
+            },
+        )
+    env_mode = (os.environ.get("LSG_ENV") or os.environ.get("ENVIRONMENT") or "development").strip().lower()
+    strict_auth = os.environ.get("LSG_REQUIRE_OPERATOR_AUTH", "0").strip().lower() in {"1", "true", "yes"}
+    bootstrap_req = os.environ.get("LSG_OPERATOR_BOOTSTRAP_SECRET", "").strip()
+    if env_mode == "production" or strict_auth or bootstrap_req:
+        if not bootstrap_req or not x_bootstrap_secret or not hmac.compare_digest(x_bootstrap_secret, bootstrap_req):
+            raise HTTPException(
+                status_code=401,
+                detail={"reason_code": "OPERATOR_BOOTSTRAP_REQUIRED", "message": "Valid bootstrap secret required."},
+            )
+
+    token = create_operator_session_token("human_operator")
+    response.set_cookie(
+        key="lsg_operator_session",
+        value=token,
+        httponly=True,
+        samesite="strict",
+        secure=(env_mode == "production"),
+        max_age=43200,
+    )
+    return {"authenticated": True, "operator_id": "human_operator", "auth_scheme": "HMAC_SHA256_HTTPONLY"}
 
 
 def require_authenticated_agent(
@@ -239,7 +363,13 @@ def evaluate_tool_request(
     db: Session = Depends(get_db),
     x_agent_token: Optional[str] = Header(default=None),
 ):
-    auth_agent = _resolve_agent_token(x_agent_token)
+    auth_agent: Optional[str] = None
+    if x_agent_token:
+        auth_agent = _resolve_agent_token(x_agent_token)
+        if not auth_agent:
+            raise HTTPException(status_code=401, detail={"reason_code": "INVALID_AGENT_TOKEN", "message": "Unrecognized X-Agent-Token credential."})
+    elif os.environ.get("LSG_REQUIRE_AGENT_AUTH", "0").strip().lower() in {"1", "true", "yes"}:
+        raise HTTPException(status_code=401, detail={"reason_code": "AGENT_AUTH_REQUIRED", "message": "X-Agent-Token credential required."})
     return global_security_gateway.evaluate_request(db=db, req=req, authenticated_agent_id=auth_agent)
 
 
@@ -252,7 +382,13 @@ def execute_tool_request(
     """
     Atomic evaluate-audit-execute gateway method under concurrency synchronization.
     """
-    auth_agent = _resolve_agent_token(x_agent_token)
+    auth_agent: Optional[str] = None
+    if x_agent_token:
+        auth_agent = _resolve_agent_token(x_agent_token)
+        if not auth_agent:
+            raise HTTPException(status_code=401, detail={"reason_code": "INVALID_AGENT_TOKEN", "message": "Unrecognized X-Agent-Token credential."})
+    elif os.environ.get("LSG_REQUIRE_AGENT_AUTH", "0").strip().lower() in {"1", "true", "yes"}:
+        raise HTTPException(status_code=401, detail={"reason_code": "AGENT_AUTH_REQUIRED", "message": "X-Agent-Token credential required."})
     return global_security_gateway.execute_request(db=db, req=req, authenticated_agent_id=auth_agent)
 
 
@@ -545,7 +681,7 @@ def verify_audit_chain(db: Session = Depends(get_db)):
 
 # --- THREAT SIMULATOR & VERIFIED METRICS ---
 
-@router.post("/simulator/run")
+@router.post("/simulator/run", dependencies=[Depends(require_control_plane_caller), Depends(enforce_rate_limit)])
 def run_simulation(db: Session = Depends(get_db)):
     return ScenarioRunner.run_all_scenarios(db)
 
@@ -736,7 +872,7 @@ def workspace_provider_status(provider: Optional[str] = None):
     return get_provider_status_summary(provider)
 
 
-@router.post("/workspace/upload")
+@router.post("/workspace/upload", dependencies=[Depends(enforce_rate_limit)])
 async def workspace_upload_file(
     file: UploadFile = File(...),
     session_id: str = Form("sess-workspace-1"),
@@ -870,7 +1006,7 @@ def workspace_list_uploads(session_id: Optional[str] = None, db: Session = Depen
     ]
 
 
-@router.post("/workspace/chat")
+@router.post("/workspace/chat", dependencies=[Depends(enforce_rate_limit)])
 def workspace_chat(req: WorkspaceChatRequest, db: Session = Depends(get_db)):
     try:
         return global_agent_runtime.run_turn(
@@ -885,7 +1021,7 @@ def workspace_chat(req: WorkspaceChatRequest, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail=str(ve)) from ve
 
 
-@router.post("/workspace/chat/stream")
+@router.post("/workspace/chat/stream", dependencies=[Depends(enforce_rate_limit)])
 def workspace_chat_stream(req: WorkspaceChatRequest):
     """Real token-streaming NDJSON endpoint backed by Security Gateway + live LLM."""
     stream_db = SessionLocal()
@@ -1084,6 +1220,46 @@ def list_sip_evidence(task_id: Optional[str] = None, limit: int = 100, db: Sessi
     ]
 
 
+@router.get("/evidence/{evidence_id}/verify")
+def verify_sip_evidence(evidence_id: str, db: Session = Depends(get_db)):
+    rec = db.query(SIPEvidenceModel).filter(SIPEvidenceModel.evidence_id == evidence_id).first()
+    if not rec:
+        raise HTTPException(status_code=404, detail="SIP Evidence record not found")
+    return SecurityImpactProofEngine.verify_evidence_integrity(rec, db=db)
+
+
+class APOApplyRequest(BaseModel):
+    confirm_narrowing: bool = False
+    target_tools: Optional[List[str]] = None
+    target_operations: Optional[List[str]] = None
+
+
+@router.get("/tasks/{task_id}/apo-recommendations")
+def get_apo_recommendations(task_id: str, db: Session = Depends(get_db)):
+    try:
+        return AdaptivePermissionOptimizer.recommend_narrowing(db, task_id)
+    except ValueError as ve:
+        raise HTTPException(status_code=404, detail=str(ve)) from ve
+
+
+@router.post("/tasks/{task_id}/apo-apply", dependencies=[Depends(require_control_plane_caller)])
+def apply_apo_recommendations(
+    task_id: str,
+    req: APOApplyRequest,
+    db: Session = Depends(get_db),
+):
+    try:
+        return AdaptivePermissionOptimizer.apply_narrowing(
+            db=db,
+            task_id=task_id,
+            confirm_narrowing=req.confirm_narrowing,
+            target_tools=req.target_tools,
+            target_operations=req.target_operations,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=404, detail=str(ve)) from ve
+
+
 @router.get("/tasks/{task_id}/restrictions")
 def list_task_restrictions(task_id: str, db: Session = Depends(get_db)):
     rows = AuthorizationPersistenceEngine.list_restrictions(db, task_id=task_id)
@@ -1149,7 +1325,7 @@ def list_lab_scenarios():
     return SecurityLabRunner.SCENARIO_DEFINITIONS
 
 
-@router.post("/lab/run", dependencies=[Depends(require_control_plane_caller)])
+@router.post("/lab/run", dependencies=[Depends(require_control_plane_caller), Depends(enforce_rate_limit)])
 def run_lab_scenario(req: LabRunRequest, db: Session = Depends(get_db)):
     try:
         return SecurityLabRunner.run_scenario(

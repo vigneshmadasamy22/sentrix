@@ -1,5 +1,6 @@
 import datetime
 import json
+import os
 import threading
 import uuid
 from typing import Any, Dict, List, Optional
@@ -31,11 +32,18 @@ from app.security.schemas import DecisionEnum, ExecutionResult, SecurityDecision
 from app.security_evidence.sip import SecurityImpactProofEngine
 from app.security_events.bus import global_security_event_bus
 from app.tools.guarded_tools import global_guarded_tool_adapter
-from app.worker.tool_worker import ProtectedToolWorker
+from app.worker.tool_worker import ProtectedToolWorker, SubprocessToolWorker
 
 
 _gateway_execution_lock = threading.Lock()
 WORKER_MANAGED_TOOLS = {"order_tool", "email_tool", "file_tool", "calendar_tool"}
+
+
+def _default_worker() -> ProtectedToolWorker | SubprocessToolWorker:
+    mode = os.environ.get("LSG_WORKER_MODE", "in_process").strip().lower()
+    if mode == "subprocess":
+        return SubprocessToolWorker(BusinessDatabase(), SandboxFileStore())
+    return ProtectedToolWorker(BusinessDatabase(), SandboxFileStore())
 
 
 class SecurityGatewayService:
@@ -47,8 +55,8 @@ class SecurityGatewayService:
     untrusted tool-response injection checks, and correlated telemetry/events.
     """
 
-    def __init__(self, worker: Optional[ProtectedToolWorker] = None):
-        self.worker = worker or ProtectedToolWorker(BusinessDatabase(), SandboxFileStore())
+    def __init__(self, worker: Optional[Any] = None):
+        self.worker = worker or _default_worker()
 
     @staticmethod
     def _load_contract_dict(contract_model: Optional[TaskContractModel]) -> Optional[Dict[str, Any]]:
