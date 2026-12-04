@@ -1,7 +1,6 @@
 import re
 import base64
-import urllib.parse
-from typing import List, Dict, Any, Tuple
+from typing import List, Dict, Any
 
 # Verhoeff algorithm multiplication and permutation tables for Indian Aadhaar validation
 VERHOEFF_D = [

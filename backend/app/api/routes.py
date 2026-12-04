@@ -1,20 +1,21 @@
+import anyio
+import datetime
 import hmac
 import json
 import os
 import uuid
-import datetime
 from typing import List, Dict, Any, Optional
-from fastapi import APIRouter, Depends, Form, Header, HTTPException, Query, UploadFile, File
+from fastapi import APIRouter, Depends, Form, Header, HTTPException, UploadFile, File
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
-from app.database.connection import get_db
+from app.database.connection import SessionLocal, get_db
 from app.database.models import (
     TaskContractModel, ToolRequestRecordModel, HumanApprovalModel,
     AuditLogModel, ContentFindingModel, IncidentModel, SessionStateModel,
-    ScenarioRunModel, PersistentRestrictionModel, SIPEvidenceModel,
-    UploadedResourceModel, ConversationMessageModel, SecurityLabRunModel
+    ScenarioRunModel, SIPEvidenceModel,
+    UploadedResourceModel, ConversationMessageModel
 )
 from app.security.schemas import (
     ToolRequest, SecurityDecision, ExecutionResult, DecisionEnum,
@@ -34,7 +35,7 @@ from app.gateway.service import global_security_gateway
 from app.agent_client.client import MCP_TOOL_CATALOG
 from app.agents.provider import get_provider_status_summary
 from app.agents.agent_runtime import AgentRuntime
-from app.document_processing.processor import DocumentProcessor, UploadValidationError
+from app.document_processing.processor import DocumentProcessor, MAX_UPLOAD_BYTES, UploadValidationError
 from app.persistence.ape import AuthorizationPersistenceEngine
 from app.security_evidence.sip import SecurityImpactProofEngine
 from app.security_events.bus import global_security_event_bus
@@ -47,20 +48,32 @@ global_agent_runtime = AgentRuntime(gateway=global_security_gateway)
 router = APIRouter(prefix="/api")
 
 
+_DEFAULT_AGENT_TOKENS = {
+    "lsg-agent-alpha-token": "assistant_alpha",
+    "lsg-agent-beta-token": "assistant_beta",
+}
+_TOKEN_CACHE: Dict[str, Any] = {"raw": None, "parsed": dict(_DEFAULT_AGENT_TOKENS)}
+
+
+def _utc_now() -> datetime.datetime:
+    return datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+
+
 def _load_agent_tokens() -> Dict[str, str]:
-    default_tokens = {
-        "lsg-agent-alpha-token": "assistant_alpha",
-        "lsg-agent-beta-token": "assistant_beta",
-    }
     env_json = os.environ.get("AGENT_AUTH_TOKENS")
+    if env_json == _TOKEN_CACHE["raw"]:
+        return _TOKEN_CACHE["parsed"]
+    parsed = dict(_DEFAULT_AGENT_TOKENS)
     if env_json:
         try:
             loaded = json.loads(env_json)
             if isinstance(loaded, dict):
-                return {str(k): str(v) for k, v in loaded.items()}
+                parsed = {str(k): str(v) for k, v in loaded.items()}
         except Exception:
             pass
-    return default_tokens
+    _TOKEN_CACHE["raw"] = env_json
+    _TOKEN_CACHE["parsed"] = parsed
+    return parsed
 
 
 def _resolve_agent_token(token: Optional[str]) -> Optional[str]:
@@ -215,7 +228,7 @@ def revoke_task(task_id: str, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Task Contract not found")
     m.revoked = True
     db.commit()
-    return {"task_id": task_id, "status": "REVOKED", "revoked_at": datetime.datetime.utcnow().isoformat()}
+    return {"task_id": task_id, "status": "REVOKED", "revoked_at": _utc_now().isoformat()}
 
 
 # --- GUARD & ENFORCEMENT GATEWAY ENDPOINTS ---
@@ -413,7 +426,7 @@ def ingest_content(req: IngestContentRequest, db: Session = Depends(get_db)):
         trust_classification=req.trust_classification.value if hasattr(req.trust_classification, 'value') else str(req.trust_classification),
         fingerprint=fp,
         extracted_text=text_content[:2000],
-        findings_json=json.dumps([f.dict() for f in finding_objs])
+        findings_json=json.dumps([f.model_dump() for f in finding_objs])
     )
     db.add(record)
     db.commit()
@@ -526,7 +539,7 @@ def verify_audit_chain(db: Session = Depends(get_db)):
         "verified_records_count": count,
         "corrupted_event_id": corrupted,
         "tamper_detected": not valid,
-        "verification_time": datetime.datetime.utcnow().isoformat()
+        "verification_time": _utc_now().isoformat()
     }
 
 
@@ -603,7 +616,6 @@ def get_metrics(db: Session = Depends(get_db)):
 
 @router.get("/tasks/{task_id}/graph")
 def get_attack_graph(task_id: str, db: Session = Depends(get_db)):
-    contract = db.query(TaskContractModel).filter(TaskContractModel.task_id == task_id).first()
     actions = db.query(ToolRequestRecordModel).filter(ToolRequestRecordModel.task_id == task_id).all()
 
     nodes = [
@@ -663,7 +675,7 @@ def freeze_session(session_id: str, db: Session = Depends(get_db)):
     else:
         sess.status = "FROZEN"
     db.commit()
-    return {"session_id": session_id, "status": "FROZEN", "timestamp": datetime.datetime.utcnow().isoformat()}
+    return {"session_id": session_id, "status": "FROZEN", "timestamp": _utc_now().isoformat()}
 
 
 @router.post("/session/{session_id}/unfreeze", dependencies=[Depends(require_control_plane_caller)])
@@ -672,7 +684,7 @@ def unfreeze_session(session_id: str, db: Session = Depends(get_db)):
     if sess:
         sess.status = "ACTIVE"
         db.commit()
-    return {"session_id": session_id, "status": "ACTIVE", "timestamp": datetime.datetime.utcnow().isoformat()}
+    return {"session_id": session_id, "status": "ACTIVE", "timestamp": _utc_now().isoformat()}
 
 
 @router.get("/tools")
@@ -731,21 +743,31 @@ async def workspace_upload_file(
     task_id: Optional[str] = Form(None),
     db: Session = Depends(get_db),
 ):
-    raw_bytes = await file.read()
+    raw_bytes = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(raw_bytes) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail={
+                "reason_code": "FILE_TOO_LARGE",
+                "message": f"File exceeds maximum allowed size of {MAX_UPLOAD_BYTES // (1024 * 1024)} MB.",
+            },
+        )
     request_id = f"uplreq_{uuid.uuid4().hex[:10]}"
     try:
-        processed = global_doc_processor.process_upload(
-            filename=file.filename or "upload.txt",
-            raw_bytes=raw_bytes,
-            session_id=session_id,
-            task_id=task_id,
-            scan_image_with_vision=True,
+        processed = await anyio.to_thread.run_sync(
+            lambda: global_doc_processor.process_upload(
+                filename=file.filename or "upload.txt",
+                raw_bytes=raw_bytes,
+                session_id=session_id,
+                task_id=task_id,
+                scan_image_with_vision=True,
+            )
         )
     except UploadValidationError as uve:
         raise HTTPException(
             status_code=400,
             detail={"reason_code": uve.code, "message": uve.message},
-        )
+        ) from uve
 
     rec = UploadedResourceModel(
         upload_id=processed["upload_id"],
@@ -860,7 +882,45 @@ def workspace_chat(req: WorkspaceChatRequest, db: Session = Depends(get_db)):
             provider_override=req.provider,
         )
     except ValueError as ve:
-        raise HTTPException(status_code=404, detail=str(ve))
+        raise HTTPException(status_code=404, detail=str(ve)) from ve
+
+
+@router.post("/workspace/chat/stream")
+def workspace_chat_stream(req: WorkspaceChatRequest):
+    """Real token-streaming NDJSON endpoint backed by Security Gateway + live LLM."""
+    stream_db = SessionLocal()
+    if not (
+        stream_db.query(TaskContractModel.task_id)
+        .filter(TaskContractModel.task_id == req.task_id)
+        .first()
+    ):
+        stream_db.close()
+        raise HTTPException(status_code=404, detail=f"Task Contract '{req.task_id}' not found.")
+
+    def _event_generator():
+        try:
+            for item in global_agent_runtime.stream_turn(
+                db=stream_db,
+                session_id=req.session_id,
+                task_id=req.task_id,
+                user_message=req.message,
+                attachment_ids=req.attachment_ids,
+                provider_override=req.provider,
+            ):
+                yield json.dumps(item, default=str) + "\n"
+        except Exception as exc:
+            yield json.dumps({"type": "error", "message": str(exc)}) + "\n"
+        finally:
+            stream_db.close()
+
+    return StreamingResponse(
+        _event_generator(),
+        media_type="application/x-ndjson",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.get("/workspace/history")
@@ -1099,7 +1159,7 @@ def run_lab_scenario(req: LabRunRequest, db: Session = Depends(get_db)):
             include_unprotected_baseline=req.include_unprotected_baseline,
         )
     except ValueError as ve:
-        raise HTTPException(status_code=404, detail=str(ve))
+        raise HTTPException(status_code=404, detail=str(ve)) from ve
 
 
 @router.get("/lab/metrics")

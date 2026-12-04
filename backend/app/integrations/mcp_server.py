@@ -5,7 +5,7 @@ Direct access to BusinessDatabase, SandboxFileStore, or ProtectedToolWorker is n
 """
 import json
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 from mcp.server import MCPServer
 

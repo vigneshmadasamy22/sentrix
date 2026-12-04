@@ -4,6 +4,9 @@ __pycache__/
 *.pyo
 *.pyd
 *.db
+*.db-shm
+*.db-wal
+*.db-journal
 *.sqlite3
 node_modules/
 dist/
@@ -11,6 +14,11 @@ dist/
 Thumbs.db
 .env
 .pytest_cache/
+.ruff_cache/
+.coverage
+frontend/test-results/
+frontend/playwright-report/
+playwright/.cache/
 mock_workspace/
 test_sim_workspace/
 **/protected_data/uploads/

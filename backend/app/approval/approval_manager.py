@@ -1,10 +1,10 @@
-﻿import uuid
+import uuid
 import datetime
 import json
-from typing import Dict, Any, Optional, Tuple
+from typing import Optional, Tuple
 from sqlalchemy.orm import Session
 from app.database.models import HumanApprovalModel
-from app.security.crypto import hmac_sign, verify_hmac
+from app.security.crypto import hmac_sign
 from app.security.canonicalizer import compute_canonical_fingerprint
 from app.security.schemas import ToolRequest
 
@@ -25,7 +25,7 @@ class ApprovalManager:
         policy_version: str = "v1.2.0"
     ) -> HumanApprovalModel:
         approval_id = f"appr_{uuid.uuid4().hex[:12]}"
-        now = datetime.datetime.utcnow()
+        now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
         expires_at = now + datetime.timedelta(minutes=30)
 
         action_fp = compute_canonical_fingerprint(
@@ -73,14 +73,14 @@ class ApprovalManager:
         if record.status != "PENDING":
             return False, record, f"Approval is already resolved with status: {record.status}."
 
-        if datetime.datetime.utcnow() > record.expires_at:
+        if datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) > record.expires_at:
             record.status = "EXPIRED"
             db.commit()
             return False, record, "Approval request has expired."
 
         record.status = "APPROVED" if approved else "REJECTED"
         record.justification = justification
-        record.resolved_at = datetime.datetime.utcnow()
+        record.resolved_at = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
 
         if approved:
             # Generate cryptographic HMAC-SHA256 signature binding the approval to the parameters
@@ -98,6 +98,6 @@ class ApprovalManager:
         if not record or record.status != "APPROVED":
             return False
         record.status = "CONSUMED"
-        record.consumed_at = datetime.datetime.utcnow()
+        record.consumed_at = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
         db.commit()
         return True

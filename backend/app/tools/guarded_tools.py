@@ -3,7 +3,7 @@ import json
 from typing import Dict, Any, List, Optional
 from app.security.schemas import ToolRequest, ExecutionResult, DecisionEnum
 from app.security.crypto import verify_gateway_execution_ticket
-from app.security.canonicalizer import compute_canonical_fingerprint, canonicalize_path
+from app.security.canonicalizer import compute_canonical_fingerprint
 
 
 class DirectInvocationBypassForbidden(Exception):

@@ -4,6 +4,10 @@ from pydantic import BaseModel, Field
 import datetime
 
 
+def _utc_now() -> datetime.datetime:
+    return datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+
+
 class DecisionEnum(str, Enum):
     ALLOW = "ALLOW"
     ALLOW_WITH_RESTRICTIONS = "ALLOW_WITH_RESTRICTIONS"
@@ -65,7 +69,7 @@ class SecurityDecision(BaseModel):
     restrictions: List[str] = Field(default_factory=list)
     approval_id: Optional[str] = None
     receipt_signature: Optional[str] = None
-    timestamp: datetime.datetime = Field(default_factory=datetime.datetime.utcnow)
+    timestamp: datetime.datetime = Field(default_factory=_utc_now)
 
 
 class ExecutionResult(BaseModel):
@@ -92,8 +96,8 @@ class TaskContractCreate(BaseModel):
         default_factory=lambda: ["ORDER_STATUS", "ORDER_SUMMARY", "CUSTOMER_IDENTITY"]
     )
     required_approvals: List[str] = ["send_email", "execute_sql_write"]
-    action_budget: int = 50
-    duration_minutes: int = 120
+    action_budget: int = Field(default=50, ge=1, le=500)
+    duration_minutes: int = Field(default=120, ge=1, le=10080)
 
 
 class TaskContractResponse(BaseModel):

@@ -4,7 +4,7 @@ import json
 from typing import Dict, Any, List, Optional, Tuple
 from sqlalchemy.orm import Session
 from app.database.models import AuditLogModel
-from app.security.crypto import sha256_hash, compute_audit_hash, hmac_sign
+from app.security.crypto import compute_audit_hash, hmac_sign
 from app.security.dlp_classifier import DLPClassifier
 
 
@@ -45,7 +45,7 @@ class AuditLogger:
         prev_hash = last_record.current_hash if last_record else cls.GENESIS_HASH
 
         event_id = f"evt_{uuid.uuid4().hex[:12]}"
-        now = datetime.datetime.utcnow()
+        now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
         if last_record and now <= last_record.timestamp:
             now = last_record.timestamp + datetime.timedelta(microseconds=1)
 

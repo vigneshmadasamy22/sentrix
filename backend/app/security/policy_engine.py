@@ -1,15 +1,13 @@
 import os
-import re
 import datetime
-from typing import Dict, Any, Optional, Tuple, List
+from typing import Dict, Any, Optional
 from app.security.schemas import (
-    ToolRequest, SecurityDecision, DecisionEnum, DataSensitivityEnum,
-    TrustClassificationEnum, ProvenanceReference
+    ToolRequest, SecurityDecision, DecisionEnum
 )
 from app.security.crypto import hmac_sign
 from app.security.canonicalizer import (
     compute_canonical_fingerprint, canonicalize_path,
-    canonicalize_destination, normalize_unicode
+    canonicalize_destination
 )
 from app.security.honeytokens import is_honeytoken_access
 from app.security.tool_registry import global_tool_registry

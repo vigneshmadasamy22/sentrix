@@ -144,7 +144,7 @@ class DocumentProcessor:
             except UploadValidationError:
                 raise
             except Exception as exc:
-                raise UploadValidationError("CORRUPT_IMAGE_FILE", f"Invalid or corrupt image file: {str(exc)}")
+                raise UploadValidationError("CORRUPT_IMAGE_FILE", f"Invalid or corrupt image file: {str(exc)}") from exc
 
             is_image = True
             extraction_mode = "vision_image"
@@ -183,7 +183,7 @@ class DocumentProcessor:
                     extraction_mode = "pdf_text"
                 doc.close()
             except Exception as exc:
-                raise UploadValidationError("PDF_EXTRACTION_FAILED", f"Failed to parse PDF safely: {str(exc)}")
+                raise UploadValidationError("PDF_EXTRACTION_FAILED", f"Failed to parse PDF safely: {str(exc)}") from exc
 
         elif ext == ".docx":
             try:
@@ -193,7 +193,7 @@ class DocumentProcessor:
                 extraction_mode = "docx_text"
                 findings = InjectionScanner.scan_text(extracted_text, safe_name) if extracted_text else []
             except Exception as exc:
-                raise UploadValidationError("DOCX_EXTRACTION_FAILED", f"Failed to parse DOCX safely: {str(exc)}")
+                raise UploadValidationError("DOCX_EXTRACTION_FAILED", f"Failed to parse DOCX safely: {str(exc)}") from exc
 
         if not os.path.exists(stored_path):
             with open(stored_path, "wb") as f:

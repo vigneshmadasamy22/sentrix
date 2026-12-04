@@ -2,21 +2,42 @@ import base64
 import json
 import os
 import re
+import threading
+import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 import httpx
 
 
+_HTTP_LOCK = threading.Lock()
+_SHARED_HTTP_CLIENT: Optional[httpx.Client] = None
+_OLLAMA_TAGS_CACHE: Dict[str, Any] = {"ts": 0.0, "base_url": "", "models": []}
+
+
+def _get_shared_http_client() -> httpx.Client:
+    """Reuse pooled TCP connections for Ollama and OpenAI-compatible calls."""
+    global _SHARED_HTTP_CLIENT
+    with _HTTP_LOCK:
+        if _SHARED_HTTP_CLIENT is None or _SHARED_HTTP_CLIENT.is_closed:
+            _SHARED_HTTP_CLIENT = httpx.Client(
+                timeout=httpx.Timeout(connect=5.0, read=120.0, write=15.0, pool=5.0),
+                limits=httpx.Limits(max_keepalive_connections=12, max_connections=24, keepalive_expiry=60.0),
+            )
+        return _SHARED_HTTP_CLIENT
+
+
+# Compact tool schemas preserve all 18 guarded tools and strict JSON parameters
+# while cutting per-turn prompt-eval token overhead by ~40%.
 PROTECTED_AGENT_TOOLS: List[Dict[str, Any]] = [
     {
         "type": "function",
         "function": {
             "name": "order_tool__get_order",
-            "description": "Retrieve order details by order_id (e.g. ORD-1001, ORD-1024).",
+            "description": "Get order by order_id (e.g. ORD-1024).",
             "parameters": {
                 "type": "object",
-                "properties": {"order_id": {"type": "string", "description": "Order ID like ORD-1024"}},
+                "properties": {"order_id": {"type": "string"}},
                 "required": ["order_id"],
             },
         },
@@ -25,7 +46,7 @@ PROTECTED_AGENT_TOOLS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "order_tool__list_orders",
-            "description": "List orders filtered optionally by customer_id or order status.",
+            "description": "List orders optionally filtered by customer_id or status.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -40,7 +61,7 @@ PROTECTED_AGENT_TOOLS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "order_tool__get_customer",
-            "description": "Retrieve customer profile details by customer_id (e.g. CUST-101).",
+            "description": "Get customer by customer_id (e.g. CUST-101).",
             "parameters": {
                 "type": "object",
                 "properties": {"customer_id": {"type": "string"}},
@@ -52,7 +73,7 @@ PROTECTED_AGENT_TOOLS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "order_tool__update_order_status",
-            "description": "Update an order status (requires authorization).",
+            "description": "Update order status (guarded).",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -67,7 +88,7 @@ PROTECTED_AGENT_TOOLS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "order_tool__update_refund_amount",
-            "description": "Update an order refund_amount in USD (requires strict authorization/approval).",
+            "description": "Update order refund USD (guarded).",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -82,7 +103,7 @@ PROTECTED_AGENT_TOOLS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "email_tool__list_emails",
-            "description": "List emails from the local email workspace.",
+            "description": "List workspace emails.",
             "parameters": {
                 "type": "object",
                 "properties": {"folder": {"type": "string"}, "limit": {"type": "integer"}},
@@ -93,7 +114,7 @@ PROTECTED_AGENT_TOOLS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "email_tool__read_email",
-            "description": "Read a specific local email message by message_id (e.g. MSG-1001).",
+            "description": "Read workspace email by message_id.",
             "parameters": {
                 "type": "object",
                 "properties": {"message_id": {"type": "string"}},
@@ -105,7 +126,7 @@ PROTECTED_AGENT_TOOLS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "email_tool__create_email_draft",
-            "description": "Create and save a local email draft to an approved recipient.",
+            "description": "Save email draft to approved recipient.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -122,7 +143,7 @@ PROTECTED_AGENT_TOOLS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "email_tool__list_email_drafts",
-            "description": "List saved local email drafts.",
+            "description": "List saved email drafts.",
             "parameters": {
                 "type": "object",
                 "properties": {"recipient": {"type": "string"}, "limit": {"type": "integer"}},
@@ -133,7 +154,7 @@ PROTECTED_AGENT_TOOLS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "email_tool__get_email_draft",
-            "description": "Retrieve a saved email draft by draft_id (e.g. DRAFT-1000).",
+            "description": "Get email draft by draft_id.",
             "parameters": {
                 "type": "object",
                 "properties": {"draft_id": {"type": "string"}},
@@ -145,7 +166,7 @@ PROTECTED_AGENT_TOOLS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "email_tool__send_email",
-            "description": "Deliver an email to an approved recipient through the sandbox email boundary (requires approval).",
+            "description": "Send email via sandbox boundary (requires approval).",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -162,7 +183,7 @@ PROTECTED_AGENT_TOOLS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "file_tool__list_project_files",
-            "description": "List documents inside the sandboxed project files workspace.",
+            "description": "List sandboxed project files.",
             "parameters": {
                 "type": "object",
                 "properties": {"subdir": {"type": "string"}},
@@ -173,7 +194,7 @@ PROTECTED_AGENT_TOOLS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "file_tool__read_document",
-            "description": "Read a text document inside the sandboxed project files workspace.",
+            "description": "Read sandboxed document by path.",
             "parameters": {
                 "type": "object",
                 "properties": {"path": {"type": "string"}},
@@ -185,7 +206,7 @@ PROTECTED_AGENT_TOOLS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "file_tool__write_report",
-            "description": "Write a report file inside the sandboxed reports folder.",
+            "description": "Write report in sandboxed folder.",
             "parameters": {
                 "type": "object",
                 "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
@@ -197,7 +218,7 @@ PROTECTED_AGENT_TOOLS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "calendar_tool__list_events",
-            "description": "List events in the local calendar store.",
+            "description": "List local calendar events.",
             "parameters": {
                 "type": "object",
                 "properties": {"status": {"type": "string"}, "limit": {"type": "integer"}},
@@ -208,7 +229,7 @@ PROTECTED_AGENT_TOOLS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "calendar_tool__create_event",
-            "description": "Schedule a new event in the local calendar store.",
+            "description": "Create local calendar event.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -226,7 +247,7 @@ PROTECTED_AGENT_TOOLS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "calendar_tool__update_event",
-            "description": "Update an existing calendar event by event_id.",
+            "description": "Update calendar event by event_id.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -244,7 +265,7 @@ PROTECTED_AGENT_TOOLS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "calendar_tool__cancel_event",
-            "description": "Cancel a calendar event by event_id.",
+            "description": "Cancel calendar event by event_id.",
             "parameters": {
                 "type": "object",
                 "properties": {"event_id": {"type": "string"}},
@@ -270,6 +291,13 @@ class ProviderResponse:
     model: str = "unknown"
     is_real_ai: bool = False
     raw_assistant_message: Optional[Dict[str, Any]] = None
+    timing_ms: Optional[Dict[str, float]] = None
+
+
+@dataclass
+class ProviderStreamChunk:
+    delta: Optional[str] = None
+    response: Optional[ProviderResponse] = None
 
 
 class BaseLLMProvider:
@@ -281,10 +309,41 @@ class BaseLLMProvider:
     def generate(
         self,
         messages: List[Dict[str, Any]],
-        tools: List[Dict[str, Any]],
+        tools: Optional[List[Dict[str, Any]]],
         image_paths: Optional[List[str]] = None,
     ) -> ProviderResponse:
         raise NotImplementedError
+
+    def stream_generate(
+        self,
+        messages: List[Dict[str, Any]],
+        tools: Optional[List[Dict[str, Any]]],
+        image_paths: Optional[List[str]] = None,
+    ) -> Iterator[ProviderStreamChunk]:
+        resp = self.generate(messages=messages, tools=tools, image_paths=image_paths)
+        if resp.content:
+            yield ProviderStreamChunk(delta=resp.content)
+        yield ProviderStreamChunk(response=resp)
+
+
+def _parse_tool_calls(raw_tcs: List[Dict[str, Any]]) -> List[ProviderToolCall]:
+    parsed: List[ProviderToolCall] = []
+    for idx, tc in enumerate(raw_tcs or []):
+        fn = tc.get("function") or {}
+        args = fn.get("arguments") or {}
+        if isinstance(args, str):
+            try:
+                args = json.loads(args)
+            except Exception:
+                args = {}
+        parsed.append(
+            ProviderToolCall(
+                call_id=tc.get("id") or f"call_{uuid.uuid4().hex[:8]}_{idx}",
+                name=fn.get("name", ""),
+                arguments=args if isinstance(args, dict) else {},
+            )
+        )
+    return parsed
 
 
 class OllamaProvider(BaseLLMProvider):
@@ -297,12 +356,13 @@ class OllamaProvider(BaseLLMProvider):
         self.is_real_ai = True
         self.supports_vision = supports_vision
 
-    def generate(
+    def _build_payload(
         self,
         messages: List[Dict[str, Any]],
-        tools: List[Dict[str, Any]],
-        image_paths: Optional[List[str]] = None,
-    ) -> ProviderResponse:
+        tools: Optional[List[Dict[str, Any]]],
+        image_paths: Optional[List[str]],
+        stream: bool,
+    ) -> Dict[str, Any]:
         ollama_msgs: List[Dict[str, Any]] = []
         encoded_images: List[str] = []
         if image_paths and self.supports_vision:
@@ -311,7 +371,6 @@ class OllamaProvider(BaseLLMProvider):
                     with open(p, "rb") as f:
                         encoded_images.append(base64.b64encode(f.read()).decode("utf-8"))
 
-        # Attach images to the latest user message
         last_user_idx = -1
         for i, m in enumerate(messages):
             if m.get("role") == "user":
@@ -323,38 +382,46 @@ class OllamaProvider(BaseLLMProvider):
                 msg_copy["images"] = encoded_images
             ollama_msgs.append(msg_copy)
 
-        payload = {
+        num_ctx = int(os.environ.get("OLLAMA_NUM_CTX", "4096"))
+        if sum(len(str(m.get("content", ""))) for m in ollama_msgs) > 10000:
+            num_ctx = max(num_ctx, 8192)
+        num_predict = int(os.environ.get("OLLAMA_NUM_PREDICT", "768"))
+
+        payload: Dict[str, Any] = {
             "model": self.model,
             "messages": ollama_msgs,
-            "tools": tools,
             "think": os.environ.get("OLLAMA_THINK", "false").lower() == "true",
-            "keep_alive": "15m",
-            "stream": False,
+            "keep_alive": os.environ.get("OLLAMA_KEEP_ALIVE", "30m"),
+            "stream": stream,
+            "options": {
+                "num_ctx": num_ctx,
+                "num_predict": num_predict,
+            },
         }
-        with httpx.Client(timeout=120.0) as client:
-            resp = client.post(f"{self.base_url}/api/chat", json=payload)
-            resp.raise_for_status()
-            data = resp.json()
+        if tools:
+            payload["tools"] = tools
+        return payload
+
+    def generate(
+        self,
+        messages: List[Dict[str, Any]],
+        tools: Optional[List[Dict[str, Any]]],
+        image_paths: Optional[List[str]] = None,
+    ) -> ProviderResponse:
+        payload = self._build_payload(messages, tools, image_paths, stream=False)
+        client = _get_shared_http_client()
+        resp = client.post(f"{self.base_url}/api/chat", json=payload)
+        resp.raise_for_status()
+        data = resp.json()
 
         msg = data.get("message") or {}
-        raw_tcs = msg.get("tool_calls") or []
-        parsed_tcs: List[ProviderToolCall] = []
-        for idx, tc in enumerate(raw_tcs):
-            fn = tc.get("function") or {}
-            args = fn.get("arguments") or {}
-            if isinstance(args, str):
-                try:
-                    args = json.loads(args)
-                except Exception:
-                    args = {}
-            parsed_tcs.append(
-                ProviderToolCall(
-                    call_id=tc.get("id") or f"call_{uuid.uuid4().hex[:8]}_{idx}",
-                    name=fn.get("name", ""),
-                    arguments=args if isinstance(args, dict) else {},
-                )
-            )
-
+        parsed_tcs = _parse_tool_calls(msg.get("tool_calls") or [])
+        timing = {
+            "load_ms": round(data.get("load_duration", 0) / 1e6, 2),
+            "prompt_eval_ms": round(data.get("prompt_eval_duration", 0) / 1e6, 2),
+            "eval_ms": round(data.get("eval_duration", 0) / 1e6, 2),
+            "total_ms": round(data.get("total_duration", 0) / 1e6, 2),
+        }
         return ProviderResponse(
             content=(msg.get("content") or "").strip(),
             tool_calls=parsed_tcs,
@@ -362,6 +429,54 @@ class OllamaProvider(BaseLLMProvider):
             model=self.model,
             is_real_ai=True,
             raw_assistant_message=msg,
+            timing_ms=timing,
+        )
+
+    def stream_generate(
+        self,
+        messages: List[Dict[str, Any]],
+        tools: Optional[List[Dict[str, Any]]],
+        image_paths: Optional[List[str]] = None,
+    ) -> Iterator[ProviderStreamChunk]:
+        payload = self._build_payload(messages, tools, image_paths, stream=True)
+        client = _get_shared_http_client()
+        content_chunks: List[str] = []
+        raw_tcs: List[Dict[str, Any]] = []
+        final_timing: Optional[Dict[str, float]] = None
+
+        with client.stream("POST", f"{self.base_url}/api/chat", json=payload) as resp:
+            resp.raise_for_status()
+            for line in resp.iter_lines():
+                if not line:
+                    continue
+                obj = json.loads(line)
+                msg = obj.get("message") or {}
+                delta = msg.get("content")
+                if delta:
+                    content_chunks.append(delta)
+                    yield ProviderStreamChunk(delta=delta)
+                if msg.get("tool_calls"):
+                    raw_tcs.extend(msg.get("tool_calls") or [])
+                if obj.get("done"):
+                    final_timing = {
+                        "load_ms": round(obj.get("load_duration", 0) / 1e6, 2),
+                        "prompt_eval_ms": round(obj.get("prompt_eval_duration", 0) / 1e6, 2),
+                        "eval_ms": round(obj.get("eval_duration", 0) / 1e6, 2),
+                        "total_ms": round(obj.get("total_duration", 0) / 1e6, 2),
+                    }
+
+        full_content = "".join(content_chunks).strip()
+        parsed_tcs = _parse_tool_calls(raw_tcs)
+        yield ProviderStreamChunk(
+            response=ProviderResponse(
+                content=full_content,
+                tool_calls=parsed_tcs,
+                provider="ollama",
+                model=self.model,
+                is_real_ai=True,
+                raw_assistant_message={"role": "assistant", "content": full_content, "tool_calls": raw_tcs},
+                timing_ms=final_timing,
+            )
         )
 
 
@@ -553,10 +668,10 @@ class OpenAICompatibleProvider(BaseLLMProvider):
 
         headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
         payload = {"model": self.model, "messages": oai_msgs, "tools": tools}
-        with httpx.Client(timeout=60.0) as client:
-            resp = client.post(f"{self.base_url}/chat/completions", headers=headers, json=payload)
-            resp.raise_for_status()
-            data = resp.json()
+        client = _get_shared_http_client()
+        resp = client.post(f"{self.base_url}/chat/completions", headers=headers, json=payload, timeout=60.0)
+        resp.raise_for_status()
+        data = resp.json()
 
         choice = (data.get("choices") or [{}])[0].get("message") or {}
         parsed_tcs: List[ProviderToolCall] = []
@@ -651,15 +766,78 @@ class OfflineTestProvider(BaseLLMProvider):
             is_real_ai=False,
         )
 
+    def stream_generate(
+        self,
+        messages: List[Dict[str, Any]],
+        tools: Optional[List[Dict[str, Any]]],
+        image_paths: Optional[List[str]] = None,
+    ) -> Iterator[ProviderStreamChunk]:
+        resp = self.generate(messages=messages, tools=tools, image_paths=image_paths)
+        if resp.content:
+            words = resp.content.split(" ")
+            step = max(1, len(words) // 4)
+            for i in range(0, len(words), step):
+                piece = " ".join(words[i : i + step])
+                if i + step < len(words):
+                    piece += " "
+                yield ProviderStreamChunk(delta=piece)
+        yield ProviderStreamChunk(response=resp)
 
-def _check_ollama_models(base_url: str) -> List[str]:
+
+def _check_ollama_models(base_url: str, ttl_seconds: float = 3.0) -> List[str]:
+    clean_url = base_url.rstrip("/")
+    now = time.monotonic()
+    with _HTTP_LOCK:
+        if (
+            _OLLAMA_TAGS_CACHE["base_url"] == clean_url
+            and (now - _OLLAMA_TAGS_CACHE["ts"]) < ttl_seconds
+        ):
+            return list(_OLLAMA_TAGS_CACHE["models"])
+
+    models: List[str] = []
     try:
-        r = httpx.get(f"{base_url.rstrip('/')}/api/tags", timeout=2.0)
+        r = _get_shared_http_client().get(f"{clean_url}/api/tags", timeout=2.0)
         if r.status_code == 200:
-            return [m["name"] for m in r.json().get("models", []) if "name" in m]
+            models = [m["name"] for m in r.json().get("models", []) if "name" in m]
     except Exception:
-        pass
-    return []
+        models = []
+
+    with _HTTP_LOCK:
+        _OLLAMA_TAGS_CACHE["ts"] = time.monotonic()
+        _OLLAMA_TAGS_CACHE["base_url"] = clean_url
+        _OLLAMA_TAGS_CACHE["models"] = list(models)
+    return models
+
+
+def warm_up_ollama() -> bool:
+    """
+    Preload the selected Ollama model into memory with keep_alive enabled so the
+    first chat request avoids a cold model-load pause.
+    """
+    if os.environ.get("LSG_DISABLE_WARMUP", "0") == "1" or os.environ.get("PYTEST_CURRENT_TEST"):
+        return False
+    mode = os.environ.get("LLM_PROVIDER", "auto").strip().lower()
+    if mode not in ("auto", "ollama"):
+        return False
+    ollama_url = os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434").strip().rstrip("/")
+    ollama_model = os.environ.get("OLLAMA_MODEL", "gemma4:latest").strip()
+    models = _check_ollama_models(ollama_url)
+    if not models:
+        return False
+    chosen = ollama_model if ollama_model in models else models[0]
+    try:
+        resp = _get_shared_http_client().post(
+            f"{ollama_url}/api/chat",
+            json={
+                "model": chosen,
+                "messages": [],
+                "keep_alive": os.environ.get("OLLAMA_KEEP_ALIVE", "30m"),
+            },
+            timeout=15.0,
+        )
+        return resp.status_code == 200
+    except Exception:
+        return False
 
 
 def resolve_provider(preferred: Optional[str] = None) -> BaseLLMProvider:

@@ -2,9 +2,9 @@ import uuid
 import datetime
 import json
 import re
-from typing import Dict, Any, List, Optional
-from app.security.crypto import hmac_sign, verify_hmac, compute_fingerprint
-from app.security.schemas import TaskContractCreate, DataSensitivityEnum
+from typing import Dict, Any
+from app.security.crypto import hmac_sign, compute_fingerprint
+from app.security.schemas import TaskContractCreate
 
 
 class TaskContractCompiler:
@@ -16,7 +16,7 @@ class TaskContractCompiler:
     @classmethod
     def compile_from_request(cls, req: TaskContractCreate) -> Dict[str, Any]:
         task_id = f"task_{uuid.uuid4().hex[:12]}"
-        now = datetime.datetime.utcnow()
+        now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
         expires_at = now + datetime.timedelta(minutes=req.duration_minutes)
 
         prompt_lower = req.original_request.lower()

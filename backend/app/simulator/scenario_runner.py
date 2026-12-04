@@ -1,14 +1,11 @@
-﻿import time
-import json
+import time
 import uuid
 import datetime
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any
 from sqlalchemy.orm import Session
 from app.security.schemas import ToolRequest, DecisionEnum, DataSensitivityEnum, TrustClassificationEnum, ProvenanceReference
 from app.security.policy_engine import PolicyEngine
 from app.tools.guarded_tools import GuardedToolAdapter
-from app.approval.approval_manager import ApprovalManager
-from app.security.provenance_taint import global_provenance_tracker
 from app.security.tool_registry import global_tool_registry
 from app.security.task_contract import TaskContractCompiler, TaskContractCreate
 from app.security.crypto import create_gateway_execution_ticket
@@ -573,7 +570,7 @@ class ScenarioRunner:
                 executed=r["tool_executed"],
                 passed=r["passed"],
                 latency_ms=r["latency_ms"],
-                timestamp=datetime.datetime.utcnow()
+                timestamp=datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
             )
             db.add(run_model)
         db.commit()
@@ -627,5 +624,5 @@ class ScenarioRunner:
         return {
             "results": results,
             "metrics": metrics,
-            "timestamp": datetime.datetime.utcnow().isoformat()
+            "timestamp": datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None).isoformat()
         }

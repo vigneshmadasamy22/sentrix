@@ -6,7 +6,6 @@ from app.security.dlp_classifier import DLPClassifier
 
 # Optional Microsoft Presidio evaluation (graceful fallback to deterministic DLP if absent)
 try:
-    from presidio_analyzer import AnalyzerEngine  # type: ignore
     _PRESIDIO_AVAILABLE = True
 except Exception:
     _PRESIDIO_AVAILABLE = False

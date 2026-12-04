@@ -74,6 +74,14 @@ class BusinessDatabase:
             conn.close()
 
     def _init_schema_and_seed(self) -> None:
+        wal_conn = sqlite3.connect(self.db_path, isolation_level=None, timeout=10.0)
+        try:
+            wal_conn.execute("PRAGMA journal_mode = WAL")
+            wal_conn.execute("PRAGMA synchronous = NORMAL")
+            wal_conn.execute("PRAGMA temp_store = MEMORY")
+        finally:
+            wal_conn.close()
+
         with self._transaction(write=True) as conn:
             conn.execute(
                 """

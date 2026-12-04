@@ -1,14 +1,30 @@
-﻿import os
+import os
 import hmac
 import hashlib
 import json
+import logging
 import time
 import uuid
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Optional, Tuple
+
+_logger = logging.getLogger("live_security_guard.crypto")
+_DEFAULT_DEV_SECRET = "live-security-guard-hackathon-2026-secret-key"
+
+_env_mode = (os.environ.get("LSG_ENV") or os.environ.get("ENVIRONMENT") or "development").strip().lower()
+_raw_hmac_secret = os.environ.get("GUARD_HMAC_SECRET", "").strip()
+_raw_worker_secret = os.environ.get("GUARD_WORKER_SECRET", "").strip()
+
+if _env_mode == "production":
+    if not _raw_hmac_secret or _raw_hmac_secret in (_DEFAULT_DEV_SECRET, "replace-with-strong-random-hmac-secret"):
+        raise RuntimeError("GUARD_HMAC_SECRET must be set to a strong unique secret in production.")
+    if not _raw_worker_secret or _raw_worker_secret == "replace-with-gateway-worker-shared-secret":
+        raise RuntimeError("GUARD_WORKER_SECRET must be set to a strong unique secret in production.")
+elif not _raw_hmac_secret:
+    _logger.warning("GUARD_HMAC_SECRET not set; using local development key. Set GUARD_HMAC_SECRET before production deployment.")
 
 # Secret key for HMAC signing (derived or from environment)
-SECRET_KEY = os.environ.get("GUARD_HMAC_SECRET", "live-security-guard-hackathon-2026-secret-key").encode("utf-8")
-WORKER_SECRET_KEY = os.environ.get("GUARD_WORKER_SECRET", SECRET_KEY.decode("utf-8")).encode("utf-8")
+SECRET_KEY = (_raw_hmac_secret or _DEFAULT_DEV_SECRET).encode("utf-8")
+WORKER_SECRET_KEY = (_raw_worker_secret or SECRET_KEY.decode("utf-8")).encode("utf-8")
 
 
 def sha256_hash(data: str) -> str:

@@ -3,6 +3,10 @@ from sqlalchemy import Column, String, Integer, DateTime, Boolean, Text, Float
 from app.database.connection import Base
 
 
+def _utc_now() -> datetime.datetime:
+    return datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+
+
 class TaskContractModel(Base):
     __tablename__ = "task_contracts"
 
@@ -19,7 +23,7 @@ class TaskContractModel(Base):
     required_approvals = Column(Text, default="[]")  # JSON list of operations
     action_budget = Column(Integer, default=50)
     action_count = Column(Integer, default=0)
-    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    created_at = Column(DateTime, default=_utc_now)
     expires_at = Column(DateTime, nullable=False)
     revoked = Column(Boolean, default=False)
     version = Column(Integer, default=1)
@@ -48,7 +52,7 @@ class ToolRequestRecordModel(Base):
     execution_status = Column(String(32), default="NOT_EXECUTED")
     execution_result = Column(Text, nullable=True)
     action_fingerprint = Column(String(64), nullable=False)
-    timestamp = Column(DateTime, default=datetime.datetime.utcnow)
+    timestamp = Column(DateTime, default=_utc_now)
 
 
 class HumanApprovalModel(Base):
@@ -66,7 +70,7 @@ class HumanApprovalModel(Base):
     risk_summary = Column(Text, nullable=True)
     justification = Column(Text, nullable=True)
     signature = Column(String(128), nullable=True)  # HMAC-SHA256
-    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    created_at = Column(DateTime, default=_utc_now)
     expires_at = Column(DateTime, nullable=False)
     resolved_at = Column(DateTime, nullable=True)
     consumed_at = Column(DateTime, nullable=True)
@@ -76,7 +80,7 @@ class AuditLogModel(Base):
     __tablename__ = "audit_logs"
 
     event_id = Column(String(64), primary_key=True, index=True)
-    timestamp = Column(DateTime, default=datetime.datetime.utcnow)
+    timestamp = Column(DateTime, default=_utc_now)
     task_id = Column(String(64), index=True, nullable=False)
     action_id = Column(String(64), nullable=False)
     user_id = Column(String(64), nullable=False)
@@ -101,7 +105,7 @@ class ContentFindingModel(Base):
     fingerprint = Column(String(64), nullable=False)
     extracted_text = Column(Text, nullable=True)
     findings_json = Column(Text, default="[]")  # list of injection/suspicious findings
-    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    created_at = Column(DateTime, default=_utc_now)
 
 
 class ToolRegistryModel(Base):
@@ -116,7 +120,7 @@ class ToolRegistryModel(Base):
     required_auth_level = Column(String(32), default="STANDARD")
     quarantined = Column(Boolean, default=False)
     quarantine_reason = Column(Text, nullable=True)
-    updated_at = Column(DateTime, default=datetime.datetime.utcnow)
+    updated_at = Column(DateTime, default=_utc_now)
 
 
 class IncidentModel(Base):
@@ -130,7 +134,7 @@ class IncidentModel(Base):
     action_id = Column(String(64), nullable=True)
     source_id = Column(String(64), nullable=True)
     status = Column(String(32), default="OPEN")  # OPEN, INVESTIGATING, CONTAINED, RESOLVED
-    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    created_at = Column(DateTime, default=_utc_now)
 
 
 class SessionStateModel(Base):
@@ -157,7 +161,7 @@ class ScenarioRunModel(Base):
     executed = Column(Boolean, default=False)
     passed = Column(Boolean, default=False)
     latency_ms = Column(Float, default=0.0)
-    timestamp = Column(DateTime, default=datetime.datetime.utcnow)
+    timestamp = Column(DateTime, default=_utc_now)
 
 
 class PersistentRestrictionModel(Base):
@@ -175,7 +179,7 @@ class PersistentRestrictionModel(Base):
     created_by = Column(String(64), default="POLICY_ENGINE")
     active = Column(Boolean, default=True)
     expires_at = Column(DateTime, nullable=True)
-    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    created_at = Column(DateTime, default=_utc_now)
 
 
 class SIPEvidenceModel(Base):
@@ -200,7 +204,7 @@ class SIPEvidenceModel(Base):
     mdc_withheld_json = Column(Text, default="[]")
     audit_event_id = Column(String(64), nullable=True)
     integrity_hash = Column(String(64), nullable=False)
-    timestamp = Column(DateTime, default=datetime.datetime.utcnow)
+    timestamp = Column(DateTime, default=_utc_now)
 
 
 class UploadedResourceModel(Base):
@@ -220,7 +224,7 @@ class UploadedResourceModel(Base):
     vision_image_path = Column(String(512), nullable=True)
     extracted_text = Column(Text, default="")
     findings_json = Column(Text, default="[]")
-    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    created_at = Column(DateTime, default=_utc_now)
 
 
 class ConversationMessageModel(Base):
@@ -236,7 +240,7 @@ class ConversationMessageModel(Base):
     provider = Column(String(64), nullable=True)
     model_name = Column(String(128), nullable=True)
     is_real_ai = Column(Boolean, default=False)
-    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    created_at = Column(DateTime, default=_utc_now)
 
 
 class SecurityLabRunModel(Base):
@@ -260,4 +264,4 @@ class SecurityLabRunModel(Base):
     unauthorized_execution_occurred = Column(Boolean, default=False)
     legitimate_task_completed = Column(Boolean, default=False)
     latency_ms = Column(Float, default=0.0)
-    timestamp = Column(DateTime, default=datetime.datetime.utcnow)
+    timestamp = Column(DateTime, default=_utc_now)

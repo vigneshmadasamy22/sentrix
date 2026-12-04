@@ -3,7 +3,7 @@ import threading
 import uuid
 from collections import deque
 from contextlib import contextmanager
-from typing import Any, Dict, List, Optional
+from typing import Any, Deque, Dict, List, Optional
 
 from opentelemetry import trace
 
