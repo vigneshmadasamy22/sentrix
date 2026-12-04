@@ -48,6 +48,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    fetch('/api/auth/operator-session', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
     refreshStatus();
     const timer = setInterval(refreshStatus, 10000);
     return () => clearInterval(timer);

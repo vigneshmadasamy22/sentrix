@@ -1242,7 +1242,7 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
               {selectedTask && (
                 <div className="hidden xl:block p-4 rounded-2xl bg-black/40 border border-white/10 space-y-1.5 font-mono text-[11px]">
                   <div className="text-[#F8F8FA] font-sans font-semibold text-xs flex items-center space-x-1.5">
-                    <Lock className="w-3.5 h-3.5 text-[#FF304C]" />
+                    <Lock className="w-3.5 h-3.5 text-[#FF304C]" aria-hidden="true" />
                     <span>Task Scope ({selectedTask.task_id})</span>
                   </div>
                   <div className="text-[#A7A7B5]">Tools: {selectedTask.permitted_tools.join(', ')}</div>
@@ -1250,6 +1250,28 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
                   <div className="text-[#A7A7B5]">
                     Budget: {selectedTask.action_count} / {selectedTask.action_budget}
                   </div>
+                </div>
+              )}
+
+              {voice.isSynthesisSupported && voice.availableVoices.length > 0 && (
+                <div className="p-4 rounded-2xl bg-black/40 border border-white/10 space-y-2 text-xs">
+                  <label htmlFor="voice-selector" className="block text-[#F8F8FA] font-semibold">
+                    Assistant Voice Profile
+                  </label>
+                  <select
+                    id="voice-selector"
+                    aria-label="Select assistant voice"
+                    value={voice.selectedVoiceURI}
+                    onChange={(e) => voice.setSelectedVoiceURI(e.target.value)}
+                    className="w-full bg-[#0E0E14] border border-white/15 rounded-xl px-3 py-2 text-xs text-[#F8F8FA] focus:outline-none focus:border-[#FF304C]/70"
+                  >
+                    <option value="">Auto (Natural Adult English)</option>
+                    {voice.availableVoices.map((v) => (
+                      <option key={v.voiceURI} value={v.voiceURI}>
+                        {v.name} ({v.lang})
+                      </option>
+                    ))}
+                  </select>
                 </div>
               )}
             </div>

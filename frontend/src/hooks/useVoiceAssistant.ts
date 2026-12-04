@@ -109,6 +109,37 @@ function splitTextIntoNaturalChunks(
   return chunks;
 }
 
+const PREFERRED_ADULT_VOICE_HINTS = [
+  'natural',
+  'aria',
+  'guy',
+  'jenny',
+  'andrew',
+  'ava',
+  'google us english',
+  'david',
+  'mark',
+  'samantha',
+];
+
+function selectPreferredAdultVoice(
+  voices: SpeechSynthesisVoice[],
+  explicitURI?: string
+): SpeechSynthesisVoice | null {
+  if (!voices || voices.length === 0) return null;
+  if (explicitURI) {
+    const exact = voices.find((v) => v.voiceURI === explicitURI);
+    if (exact) return exact;
+  }
+  const enVoices = voices.filter((v) => v.lang.toLowerCase().startsWith('en'));
+  const pool = enVoices.length > 0 ? enVoices : voices;
+  for (const hint of PREFERRED_ADULT_VOICE_HINTS) {
+    const found = pool.find((v) => v.name.toLowerCase().includes(hint));
+    if (found) return found;
+  }
+  return pool[0] || null;
+}
+
 export interface UseVoiceAssistantOptions {
   onTranscriptUpdate?: (text: string, isFinal: boolean) => void;
 }
@@ -129,6 +160,21 @@ export function useVoiceAssistant(options?: UseVoiceAssistantOptions) {
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
   const [speakingPulse, setSpeakingPulse] = useState(false);
   const [speechNotice, setSpeechNotice] = useState<string | null>(null);
+  const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [selectedVoiceURI, setSelectedVoiceURI] = useState<string>('');
+
+  useEffect(() => {
+    if (!isSynthesisSupported) return;
+    const syncVoices = () => {
+      const list = window.speechSynthesis.getVoices() || [];
+      if (list.length > 0) setAvailableVoices(list);
+    };
+    syncVoices();
+    window.speechSynthesis.addEventListener?.('voiceschanged', syncVoices);
+    return () => {
+      window.speechSynthesis.removeEventListener?.('voiceschanged', syncVoices);
+    };
+  }, [isSynthesisSupported]);
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const onTranscriptRef = useRef(options?.onTranscriptUpdate);
@@ -324,8 +370,12 @@ export function useVoiceAssistant(options?: UseVoiceAssistantOptions) {
         try {
           const item = chunks[index];
           const utterance = new SpeechSynthesisUtterance(item.text);
-          utterance.rate = 0.98;
-          utterance.pitch = 1.02;
+          const chosenVoice = selectPreferredAdultVoice(availableVoices, selectedVoiceURI);
+          if (chosenVoice) {
+            utterance.voice = chosenVoice;
+          }
+          utterance.rate = 0.97;
+          utterance.pitch = 0.97;
 
           utterance.onstart = () => {
             if (playbackGenRef.current !== myGen) return;
@@ -365,7 +415,7 @@ export function useVoiceAssistant(options?: UseVoiceAssistantOptions) {
       speakChunkAt(0);
       return true;
     },
-    [clearPauseTimer, isSynthesisSupported, muted]
+    [clearPauseTimer, isSynthesisSupported, muted, availableVoices, selectedVoiceURI]
   );
 
   const setMuted = useCallback(
@@ -413,6 +463,9 @@ export function useVoiceAssistant(options?: UseVoiceAssistantOptions) {
     speakingPulse,
     speechNotice,
     setSpeechNotice,
+    availableVoices,
+    selectedVoiceURI,
+    setSelectedVoiceURI,
     startListening,
     stopListening,
     speakText,
