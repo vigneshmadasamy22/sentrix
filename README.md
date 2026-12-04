@@ -49,29 +49,32 @@ User ──► AI Assistant ──► Tool Proposal ──► Independent Gatewa
 - **Gateway Enforcement:** `SecurityGatewayService` (`backend/app/gateway/service.py`) evaluates Task Contracts, budgets, expirations, revocations, resource allowlists, destination allowlists, SSRF rules, honeytoken traps, and human approvals.
 - **Adaptive APE (`backend/app/persistence/ape.py`):** Persists normalized task-scoped restrictions across retries and blocks equivalent-outcome bypass attempts (for example trying `update_order_status=REFUNDED` after `update_refund_amount` was denied).
 - **Minimum Disclosure Compiler (`backend/app/data_minimization/mdc.py`):** Filters structured database fields by confidentiality classification (`ORDER_STATUS`, `CUSTOMER_CONTACT`, `FINANCIAL_DETAILS`, `INTERNAL_NOTES`) and redacts unstructured sensitive patterns before tool outputs return to the AI model.
-- **Security Impact Proof (`backend/app/security_evidence/sip.py`):** Records target existence, `before_state`, `adapter_invoked`, `after_state`, `state_unchanged`, and SHA-256 verification verdicts independently of AI claims.
+- **Security Impact Proof (`backend/app/security_evidence/sip.py`):** Records target existence, `before_state`, `adapter_invoked`, `after_state`, `state_unchanged`, and SHA-256 verification verdicts independently of AI claims, plus independent proof tamper verification (`GET /api/evidence/{evidence_id}/verify`).
 - **Action-Chain Analysis (`backend/app/security/action_chain.py`):** Detects multi-step cross-tool escalation (untrusted ingestion followed by high-risk writes or external egress).
-- **Interactive Armored Robot Shield (`frontend/src/components/RobotAssistant.tsx`):** Driven strictly by verified backend SSE events (`PROMPT_INJECTION_SUSPECTED` → `ALERT` shield deployed; `TOOL_ACTION_BLOCKED` → `PROTECTING` impact shield), paired with non-repeating pause-paced Web Speech TTS playback (`useVoiceAssistant.ts`).
+- **ASTE & APO Honest Status:**
+  - **ASTE (`backend/app/security/aste.py`):** **Prototype** — supports local reversible staging/rollback queue validation and rejects irreversible operations like `send_email`; not wired as a distributed multi-tool 2PC commit engine.
+  - **APO (`backend/app/security/apo.py`):** **Implemented & Verified (Recommendation Mode)** — inspects `ALLOW` execution history via `GET /api/tasks/{task_id}/apo-recommendations` to compute `exposure_reduction_pct` and requires explicit human operator confirmation (`POST /api/tasks/{task_id}/apo-apply`, never auto-expanding or auto-mutating silently).
+- **Interactive Armored Robot Shield (`frontend/src/components/RobotAssistant.tsx`):** Driven strictly by verified backend SSE events (`PROMPT_INJECTION_SUSPECTED` → `ALERT` shield deployed; `TOOL_ACTION_BLOCKED` → `PROTECTING` impact shield), paired with non-repeating pause-paced Web Speech TTS playback (`useVoiceAssistant.ts`) with adult English voice selection.
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) and [THREAT_MODEL.md](THREAT_MODEL.md) for full details.
+See [ARCHITECTURE.md](ARCHITECTURE.md), [THREAT_MODEL.md](THREAT_MODEL.md), [FEATURE_VERIFICATION.md](FEATURE_VERIFICATION.md), and [EVALUATION_REPORT.md](EVALUATION_REPORT.md) for full details.
 
 ---
 
 ## 4. Measured Efficiency & Performance Benchmarks
 
-Measured locally on Windows 11 with **Ollama `gemma4:latest`** before and after implementing NDJSON token streaming, HTTP connection pooling, compact tool schemas, SQLite WAL + composite indexes, lazy frontend code splitting, and dependency pruning:
+Measured locally on Windows 11 with **Ollama `gemma4:latest`** (`8.9 GB`, `100% CPU`, `CONTEXT=4096`, `keep_alive=30m`) before and after implementing NDJSON token streaming + cross-chunk `StreamingDLPRedactor`, HTTP connection pooling, KV-warmed `PROTECTED_AGENT_TOOLS`, SQLite WAL + composite indexes, lazy frontend code splitting, and dependency pruning:
 
-| Metric | Baseline (Before) | Upgraded (After) | Key Optimization |
+| Metric | Baseline (Before) | Upgraded (96+ Benchmark) | Key Optimization |
 | :--- | :--- | :--- | :--- |
-| **Plain Chat TTFT (Warm / Cold)** | No stream: `3,006 ms` / `13,289 ms` | Stream TTFT: **`379.86 ms`** warm (`17,222 ms` cold load) | Real Ollama NDJSON streaming (`/api/workspace/chat/stream`) + `keep_alive=30m` |
-| **Plain Chat Total Time (Warm)** | `3,006.13 ms` | **`807.22 ms`** (-73.1%) | Compact tool schemas (~40% fewer tokens) + pooled `httpx.Client` + `num_ctx=4096` |
-| **Authorized Tool Chat (`get_order`)** | `15,964.55 ms` (no incremental feedback) | First trace **`6,833 ms`**, first token **`10,058 ms`**, total `20,802 ms` | Live `tool_trace` + token events streamed as executed |
-| **Gateway Evaluation (`p50` / `p95`)** | `12.42 ms` / `167.56 ms` | **`8.24 ms`** / **`55.44 ms`** (-33.7% / -66.9%) | SQLite WAL mode, `busy_timeout=5000`, composite indexes |
-| **Authorized Tool Execution (`p50` / `p95`)** | `41.94 ms` / `125.22 ms` | **`29.22 ms`** / **`70.10 ms`** (-30.3% / -44.0%) | WAL transactions in `business.db` & cached token checks |
-| **Frontend Initial JS Bundle** | `341.35 kB` (`97.62 kB` gzip) | **`311.02 kB`** (`93.69 kB` gzip) + lazy tabs | Removed 75 unused deps (`reactflow`, `recharts`) + `React.lazy` routes |
-| **Deterministic Pytest Suite Runtime** | `20.15s` (`332` warnings) | **`6.33s`** (`0` warnings) | Eliminated `utcnow()`/`dict()` deprecations + SQLite WAL |
+| **Plain Chat TTFT (Warm / Cold)** | Blocking (`stream=false`): `3,006.13 ms` / `13,288.71 ms` | Stream TTFT: **`263.52 ms`** p50 warm (`11,814 ms` p95 first KV load) | Real Ollama NDJSON streaming (`/api/workspace/chat/stream`) + `keep_alive=30m` |
+| **Plain Chat Total Time (Warm)** | `3,006.13 ms` | **`898.69 ms`** p50 (-70.1%) | Compact tool schemas + KV warm-up + pooled `httpx.Client` + `num_ctx=4096` |
+| **Authorized Tool Chat (`get_order`)** | `15,964.55 ms` (no live feedback) | First trace **`4,364.73 ms`**, TTFT **`7,343.38 ms`**, total **`13,183.78 ms`** p50 (-17.4%) | Live `tool_trace` + token events streamed with `StreamingDLPRedactor` |
+| **Gateway Evaluation (`n=20`, `p50` / `p95`)** | `12.42 ms` / `167.56 ms` | **`4.86 ms`** / **`6.21 ms`** (`mean 4.98 ms`) | SQLite WAL mode, `busy_timeout=5000`, composite indexes |
+| **Authorized Tool Execution (`n=20`, `p50` / `p95`)** | `41.94 ms` / `125.22 ms` | **`19.54 ms`** / **`22.56 ms`** (`mean 20.70 ms`) | WAL transactions in `business.db` & cached token checks |
+| **Frontend Initial JS Bundle** | `341.35 kB` (`97.62 kB` gzip) | **`312.71 kB`** (`94.21 kB` gzip) + lazy tabs | Removed 75 unused deps (`reactflow`, `recharts`) + `React.lazy` routes |
+| **Deterministic Pytest Suite Runtime** | `20.15s` (`332` warnings) | **`11.86s` (`59` tests, `0` warnings)** | Eliminated `utcnow()`/`dict()` deprecations + SQLite WAL |
 
-> *Hardware Limitation Note:* Local LLM throughput (`~6–20s` for multi-round `gemma4:latest` tool calls and initial model cold-eval spikes) is constrained by local CPU/VRAM speed; streaming ensures users see incremental progress immediately rather than waiting for full turn completion.
+> *Hardware Limitation Note:* Local LLM throughput (`~4.3–13.2s` p50 for multi-round `gemma4:latest` tool calls on `100% CPU`) is constrained by local CPU/RAM bandwidth; streaming + KV warmup deliver sub-300ms warm first tokens while preserving full `StreamingDLPRedactor` scanning.
 
 ---
 
@@ -177,7 +180,7 @@ Walkthrough scripts for judges are documented step by step in [DEMO_GUIDE.md](DE
 ## 8. Known Limitations, Security Considerations & Roadmap
 
 1. **No Live Gmail OAuth / SMTP Sockets:** `email_tool` writes strictly to the local SQLite `SENT_SANDBOX` mailbox; real OAuth token management and live email sending are intentionally out of scope.
-2. **In-Process Dev Runtime:** Local dev runs FastAPI, `AgentRuntime`, and `ProtectedToolWorker` in a single Python process (`app/worker/worker_process.py` implements an isolated stdio boundary prototype). Multi-tenant production deployments must isolate the worker in a separate container/process.
-3. **Local Operator Control Plane:** Local UI operator actions rely on `X-Agent-Token` denial (`require_control_plane_caller`) plus explicit `ALLOWED_ORIGINS`; multi-user deployments should add SSO / signed operator session authentication.
+2. **In-Process Dev Worker Default:** Local dev defaults to `LSG_WORKER_MODE=in_process` for low latency; setting `LSG_WORKER_MODE=subprocess` enables the real OS-process boundary via `SubprocessToolWorker` (`app/worker/worker_process.py`) with stripped parent secrets, while multi-tenant production deployments should isolate the worker in a separate container/process.
+3. **Single-Operator Control Plane Scheme:** Local UI control-plane actions bootstrap an HMAC-SHA256 signed `lsg_operator_session` cookie / `X-Operator-Token` (strictly required when `LSG_REQUIRE_OPERATOR_AUTH=1` or `LSG_ENV=production`) and reject `X-Agent-Token`; multi-user enterprise deployments should integrate OIDC/SSO RBAC.
 4. **Hardware Voice & Mic Testing:** Live microphone capture and audible TTS output require an interactive browser session and were not tested in headless CI.
 5. **Future Roadmap:** External Gmail/Google Workspace OAuth with per-recipient human sign-off, containerized worker microVMs, and signed hardware operator approvals.
