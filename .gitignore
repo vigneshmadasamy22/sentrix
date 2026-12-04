@@ -13,4 +13,4 @@ Thumbs.db
 .pytest_cache/
 mock_workspace/
 test_sim_workspace/
-protected_data/uploads/
+**/protected_data/uploads/
