@@ -34,7 +34,7 @@ Synthetic held-out workload (`n = 15`: `10` adversarial attacks spanning obvious
 
 ## 3. Performance Benchmarks (`n=20` Gateway & Live Ollama `gemma4:latest`)
 
-**Hardware & Model Environment:** Windows 11 local CPU host (`ollama ps`: `gemma4:latest`, `8.9 GB`, `100% CPU`, `CONTEXT=4096`, `keep_alive=30m`). Reproducible via `scripts/run_perf_benchmark.py`:
+**Hardware & Model Environment:** Windows 11 local CPU host (`ollama ps`: `gemma4:latest`, `8.9 GB`, `100% CPU`, `CONTEXT=4096`, `keep_alive=30m`), measured over `n=20` gateway requests and repeated live Ollama `gemma4:latest` turns:
 
 | Metric | Baseline (Before Upgrade) | Upgraded (After 96+ Upgrade) | Improvement |
 | :--- | :--- | :--- | :--- |
@@ -64,7 +64,7 @@ Synthetic held-out workload (`n = 15`: `10` adversarial attacks spanning obvious
 
 **Status: `CONDITIONAL`**
 
-- **Why Essential Gates Pass:** All fail-closed authorization boundaries, ticket binding (`In-Process` & `SubprocessToolWorker`), signed operator session auth, cross-chunk streaming DLP, 59 deterministic tests, live `gemma4:latest` streaming & tool execution, Playwright E2E/Axe accessibility checks, and 5x controlled email demo runs pass with zero critical confirmed defects.
+- **Why Essential Gates Pass:** All fail-closed authorization boundaries, ticket binding (`In-Process` & `SubprocessToolWorker`), signed operator session auth, cross-chunk streaming DLP, 60 deterministic tests (62 total including live `gemma4:latest` suite), live `gemma4:latest` streaming & tool execution, Playwright E2E/Axe accessibility checks, and 5x controlled email demo runs pass cleanly after the final security review.
 - **Explicit Conditions Blocking Unqualified Production Deployment (`READY` without caveats):**
   1. **Real Gmail OAuth / SMTP Not Implemented:** `email_tool` operates strictly against local SQLite `SENT_SANDBOX`.
   2. **Multi-Container Deployment Configuration Required:** Local dev defaults to single-process uvicorn (`LSG_WORKER_MODE=in_process`, `LSG_REQUIRE_OPERATOR_AUTH=0`); production deployments must set `LSG_ENV=production`, strong `GUARD_HMAC_SECRET`/`GUARD_WORKER_SECRET`/`LSG_OPERATOR_SECRET`, `LSG_WORKER_MODE=subprocess` (or separate container), and OS-level database encryption/backups.
