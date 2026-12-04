@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo, useEffect } from 'react';
 import {
   MessageSquare,
   ClipboardList,
@@ -22,7 +22,7 @@ interface SidebarProps {
   pendingApprovalsCount: number;
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({
+export const Sidebar: React.FC<SidebarProps> = memo(({
   activeTab,
   setActiveTab,
   collapsed,
@@ -31,6 +31,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
   setMobileOpen,
   pendingApprovalsCount,
 }) => {
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileOpen, setMobileOpen]);
+
   const navItems = [
     { id: 'workspace', label: 'Chat', icon: MessageSquare },
     { id: 'tasks', label: 'Tasks', icon: ClipboardList },
@@ -47,7 +56,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   const renderLinks = (isCollapsed: boolean) => (
-    <nav className="p-2.5 space-y-1.5">
+    <nav aria-label="Workspace navigation" className="p-2.5 space-y-1.5">
       {navItems.map((item) => {
         const Icon = item.icon;
         const isActive = activeTab === item.id;
@@ -56,6 +65,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
             key={item.id}
             type="button"
             onClick={() => handleSelect(item.id)}
+            aria-current={isActive ? 'page' : undefined}
+            aria-label={item.label}
             title={isCollapsed ? item.label : undefined}
             className={`w-full flex items-center ${
               isCollapsed ? 'justify-center px-2' : 'justify-between px-3.5'
@@ -68,13 +79,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <span className={`flex items-center ${isCollapsed ? '' : 'space-x-3'}`}>
               <Icon
                 strokeWidth={1.75}
+                aria-hidden="true"
                 className={`w-4 h-4 shrink-0 ${isActive ? 'text-[#FF304C]' : 'text-[#A7A7B5]'}`}
               />
               {!isCollapsed && <span>{item.label}</span>}
             </span>
 
             {!isCollapsed && item.id === 'workspace' && pendingApprovalsCount > 0 && (
-              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-[#FF304C]/20 text-[#FF304C] border border-[#FF304C]/50">
+              <span
+                aria-label={`${pendingApprovalsCount} pending approvals`}
+                className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-[#FF304C]/20 text-[#FF8C9A] border border-[#FF304C]/50"
+              >
                 {pendingApprovalsCount}
               </span>
             )}
@@ -88,6 +103,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     <>
       {/* Desktop Tall Frosted Glass Sidebar (10-11% proportional rail) */}
       <aside
+        aria-label="Primary sidebar"
         className={`hidden md:flex flex-col justify-between glass-panel rounded-[26px] shrink-0 transition-all duration-200 ${
           collapsed ? 'w-16' : 'w-44 xl:w-[184px]'
         }`}
@@ -98,15 +114,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <button
             type="button"
             onClick={() => setCollapsed(!collapsed)}
+            aria-expanded={!collapsed}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             className="w-full flex items-center justify-center py-2 rounded-xl text-[#A7A7B5] hover:text-[#F8F8FA] hover:bg-white/[0.04] transition"
           >
             {collapsed ? (
-              <PanelLeftOpen className="w-4 h-4" />
+              <PanelLeftOpen className="w-4 h-4" aria-hidden="true" />
             ) : (
               <span className="flex items-center space-x-2 text-[11px]">
-                <PanelLeftClose className="w-4 h-4" />
+                <PanelLeftClose className="w-4 h-4" aria-hidden="true" />
                 <span>Collapse</span>
               </span>
             )}
@@ -116,10 +133,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Mobile Slide-Over Frosted Glass Drawer */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 md:hidden flex">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Navigation menu"
+          className="fixed inset-0 z-50 md:hidden flex"
+        >
           <div
             className="fixed inset-0 bg-black/75 backdrop-blur-xs"
             onClick={() => setMobileOpen(false)}
+            aria-hidden="true"
           />
           <aside className="relative z-10 w-60 glass-panel rounded-r-[26px] flex flex-col justify-between h-full">
             <div>
@@ -133,7 +156,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   aria-label="Close navigation menu"
                   className="p-1.5 rounded-lg text-[#A7A7B5] hover:text-[#F8F8FA]"
                 >
-                  <X className="w-4 h-4" />
+                  <X className="w-4 h-4" aria-hidden="true" />
                 </button>
               </div>
               {renderLinks(false)}
@@ -146,4 +169,4 @@ export const Sidebar: React.FC<SidebarProps> = ({
       )}
     </>
   );
-};
+});

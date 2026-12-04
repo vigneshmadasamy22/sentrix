@@ -298,7 +298,19 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
   }, [selectedTaskId, loadTaskContext]);
 
   useEffect(() => {
-    chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    if (!drawerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDrawerOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [drawerOpen]);
+
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => {
+      chatBottomRef.current?.scrollIntoView({ behavior: sending ? 'auto' : 'smooth' });
+    });
+    return () => cancelAnimationFrame(raf);
   }, [messages, sending]);
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -361,55 +373,140 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
     setSending(true);
 
     const msgToSend = inputText.trim();
-    const attIds = pendingAttachments.map((a) => a.upload_id);
+    const sentAttachments = [...pendingAttachments];
+    const attIds = sentAttachments.map((a) => a.upload_id);
+    const tempUserId = `temp-user-${Date.now()}`;
+    const tempAssistantId = `temp-ai-${Date.now()}`;
+
+    setInputText('');
+    setPendingAttachments([]);
+    setMessages((prev) => [
+      ...prev,
+      {
+        message_id: tempUserId,
+        session_id: sessionId,
+        task_id: selectedTaskId,
+        role: 'user',
+        content: msgToSend,
+        attachments: sentAttachments.map((a) => ({
+          upload_id: a.upload_id,
+          filename: a.filename,
+          mime_type: a.mime_type,
+          is_image: a.is_image,
+        })),
+        tool_traces: [],
+      },
+      {
+        message_id: tempAssistantId,
+        session_id: sessionId,
+        task_id: selectedTaskId,
+        role: 'assistant',
+        content: '',
+        attachments: [],
+        tool_traces: [],
+      },
+    ]);
 
     const controller = new AbortController();
     abortControllerRef.current = controller;
     const timeoutId = setTimeout(() => {
       controller.abort();
-    }, 95000);
+    }, 115000);
 
     try {
-      const resp = await api.sendChatMessage(
+      let streamedReply = '';
+      const streamedTraces: ToolTraceItem[] = [];
+
+      const resp = await api.streamWorkspaceChat(
         {
           session_id: sessionId,
           task_id: selectedTaskId,
           message: msgToSend,
           attachment_ids: attIds,
         },
+        {
+          onToken: (delta) => {
+            streamedReply += delta;
+            setMessages((prev) =>
+              prev.map((m) => (m.message_id === tempAssistantId ? { ...m, content: streamedReply } : m))
+            );
+          },
+          onToolTrace: (trace) => {
+            streamedTraces.push(trace);
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.message_id === tempAssistantId ? { ...m, tool_traces: [...streamedTraces] } : m
+              )
+            );
+            if (!SHIELD_PRIORITY_STATES.has((securityStageState || 'IDLE') as RobotState)) {
+              setSecurityStageState('WORKING');
+            }
+          },
+          onError: (msg) => {
+            setErrorMsg(msg);
+          },
+        },
         controller.signal
       );
 
-      setInputText('');
-      setPendingAttachments([]);
-      const updatedHist = await api.getChatHistory(sessionId);
-      setMessages(updatedHist);
-      await loadTaskContext(selectedTaskId);
-      if (onApprovalsChanged) onApprovalsChanged();
+      if (resp) {
+        setMessages((prev) =>
+          prev.map((m) => {
+            if (m.message_id === tempUserId) {
+              return { ...m, message_id: resp.user_message_id || tempUserId };
+            }
+            if (m.message_id === tempAssistantId) {
+              return {
+                ...m,
+                message_id: resp.assistant_message_id || tempAssistantId,
+                content: resp.reply || streamedReply,
+                provider: resp.provider,
+                model_name: resp.model,
+                is_real_ai: resp.is_real_ai,
+                tool_traces: resp.tool_traces || streamedTraces,
+              };
+            }
+            return m;
+          })
+        );
 
-      const turnEvents: BackendSecurityEvent[] = resp.security_events || [];
-      for (const evt of turnEvents) {
-        applyBackendSecurityEvent(evt);
-      }
+        await loadTaskContext(selectedTaskId);
+        if (onApprovalsChanged) onApprovalsChanged();
 
-      const traces: ToolTraceItem[] = resp.tool_traces || [];
-      const blockedTrace = traces.find((t) =>
-        ['BLOCK', 'QUARANTINE', 'FAIL_SAFE'].includes((t.decision || '').toUpperCase())
-      );
-      const withheldFields = traces.flatMap((t) => t.mdc_withheld_fields || []);
+        const turnEvents: BackendSecurityEvent[] = resp.security_events || [];
+        for (const evt of turnEvents) {
+          applyBackendSecurityEvent(evt);
+        }
 
-      if (voice.autoSpeak && resp.reply && !blockedTrace) {
-        voice.speakText(resp.reply, {
-          messageId: resp.assistant_message_id,
-          manualTrigger: false,
-          mdcWithheldFields: withheldFields,
-        });
+        const traces: ToolTraceItem[] = resp.tool_traces || [];
+        const blockedTrace = traces.find((t) =>
+          ['BLOCK', 'QUARANTINE', 'FAIL_SAFE'].includes((t.decision || '').toUpperCase())
+        );
+        const withheldFields = traces.flatMap((t) => t.mdc_withheld_fields || []);
+
+        if (voice.autoSpeak && resp.reply && !blockedTrace) {
+          voice.speakText(resp.reply, {
+            messageId: resp.assistant_message_id,
+            manualTrigger: false,
+            mdcWithheldFields: withheldFields,
+          });
+        }
       }
     } catch (err: any) {
       if (err?.name === 'AbortError') {
         setErrorMsg('Request cancelled or timed out while waiting for the AI assistant.');
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.message_id === tempAssistantId && !m.content
+              ? { ...m, content: '[Response generation cancelled]' }
+              : m
+          )
+        );
       } else {
         setErrorMsg(`Assistant request failed: ${err.message || err}`);
+        setMessages((prev) =>
+          prev.filter((m) => !(m.message_id === tempAssistantId && !m.content))
+        );
       }
     } finally {
       clearTimeout(timeoutId);
@@ -460,19 +557,26 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
             ? 'SPEAKING'
             : securityStageState || 'IDLE';
 
-  const handleMicToggle = () => {
+  const handleMicToggle = useCallback(() => {
     if (voice.isListening) {
       voice.stopListening();
     } else {
       voice.startListening();
     }
-  };
+  }, [voice]);
 
-  const handleToggleMute = () => {
+  const handleToggleMute = useCallback(() => {
     const next = !voice.muted;
     voice.setMuted(next);
     onSyncVoiceMuted(next);
-  };
+  }, [voice, onSyncVoiceMuted]);
+
+  const handleToggleAutoSpeak = useCallback(() => {
+    voice.setAutoSpeak(!voice.autoSpeak);
+  }, [voice]);
+
+  const handleInspectSecurity = useCallback(() => setDrawerOpen(true), []);
+  const handleCloseDrawer = useCallback(() => setDrawerOpen(false), []);
 
   return (
     <div className="relative flex-1 flex flex-col md:flex-row gap-3.5 xl:gap-4 min-h-0 overflow-hidden">
@@ -596,16 +700,20 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
 
         {/* Dynamic Security Event Alert Bar (ONLY when a real backend event exists) */}
         {securityAlertBar && (
-          <div className="px-4 py-2 bg-[rgba(255,48,76,0.14)] border-b border-[#FF304C]/45 flex items-center justify-between gap-2 text-xs">
+          <div
+            role="alert"
+            aria-live="assertive"
+            className="px-4 py-2 bg-[rgba(255,48,76,0.14)] border-b border-[#FF304C]/45 flex items-center justify-between gap-2 text-xs"
+          >
             <button
               type="button"
-              onClick={() => setDrawerOpen(true)}
+              onClick={handleInspectSecurity}
               className="flex items-center space-x-2 text-left min-w-0 hover:underline"
             >
               {securityAlertBar.kind === 'INJECTION' ? (
-                <AlertTriangle className="w-3.5 h-3.5 text-[#FF304C] shrink-0" />
+                <AlertTriangle className="w-3.5 h-3.5 text-[#FF304C] shrink-0" aria-hidden="true" />
               ) : (
-                <ShieldAlert className="w-3.5 h-3.5 text-[#FF304C] shrink-0" />
+                <ShieldAlert className="w-3.5 h-3.5 text-[#FF304C] shrink-0" aria-hidden="true" />
               )}
               <span className="truncate text-[#F8F8FA]">
                 <strong>{securityAlertBar.title}</strong> ·{' '}
@@ -615,6 +723,7 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
             <button
               type="button"
               onClick={() => setSecurityAlertBar(null)}
+              aria-label="Dismiss security alert"
               className="text-[11px] text-[#A7A7B5] hover:text-[#F8F8FA] shrink-0"
             >
               Dismiss
@@ -623,7 +732,11 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
         )}
 
         {(errorMsg || voice.micError || voice.speechNotice) && (
-          <div className="px-4 py-2 bg-[rgba(255,48,76,0.10)] border-b border-[#FF304C]/35 text-xs text-[#F8F8FA] flex items-center justify-between gap-2">
+          <div
+            role="status"
+            aria-live="polite"
+            className="px-4 py-2 bg-[rgba(255,48,76,0.10)] border-b border-[#FF304C]/35 text-xs text-[#F8F8FA] flex items-center justify-between gap-2"
+          >
             <span className="truncate">{errorMsg || voice.micError || voice.speechNotice}</span>
             <button
               type="button"
@@ -632,6 +745,7 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
                 voice.setMicError(null);
                 voice.setSpeechNotice(null);
               }}
+              aria-label="Dismiss notice"
               className="text-[11px] text-[#A7A7B5] hover:text-[#F8F8FA] shrink-0"
             >
               Dismiss
@@ -640,7 +754,13 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
         )}
 
         {/* Frosted-Glass Conversation Stream */}
-        <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-5 space-y-5">
+        <div
+          role="log"
+          aria-live="polite"
+          aria-relevant="additions text"
+          aria-label="Guard Assistant conversation"
+          className="flex-1 overflow-y-auto px-4 sm:px-5 py-5 space-y-5"
+        >
           {messages.length === 0 && !sending && (
             <div className="h-full flex flex-col items-center justify-center text-center max-w-md mx-auto space-y-4 py-6">
               <div className="w-12 h-12 rounded-2xl bg-[rgba(255,48,76,0.14)] border border-[#FF304C]/50 flex items-center justify-center shadow-red-glow">
@@ -888,6 +1008,7 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
             <input
               ref={fileInputRef}
               type="file"
+              aria-label="Upload document attachment"
               accept=".txt,.md,.csv,.json,.pdf,.docx"
               onChange={handleFileUpload}
               className="hidden"
@@ -895,6 +1016,7 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
             <input
               ref={imageInputRef}
               type="file"
+              aria-label="Upload image attachment"
               accept=".png,.jpg,.jpeg"
               onChange={handleFileUpload}
               className="hidden"
@@ -908,7 +1030,7 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
               aria-label="Attach document"
               className="p-2 rounded-full text-[#A7A7B5] hover:text-[#F8F8FA] hover:bg-white/[0.06] disabled:opacity-40 transition"
             >
-              <Paperclip className="w-4 h-4" />
+              <Paperclip className="w-4 h-4" aria-hidden="true" />
             </button>
 
             <button
@@ -919,20 +1041,21 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
               aria-label="Upload image"
               className="p-2 rounded-full text-[#A7A7B5] hover:text-[#F8F8FA] hover:bg-white/[0.06] disabled:opacity-40 transition"
             >
-              <ImageIcon className="w-4 h-4" />
+              <ImageIcon className="w-4 h-4" aria-hidden="true" />
             </button>
 
             <input
               type="text"
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
+              aria-label="Message Guard Assistant"
               placeholder={
                 selectedTask
                   ? 'Ask Guard Assistant anything...'
                   : 'Select an active task to start...'
               }
               disabled={!selectedTaskId || sending}
-              className="flex-1 bg-transparent px-1 py-1 text-sm text-[#F8F8FA] placeholder-[#A7A7B5]/60 focus:outline-none min-w-0"
+              className="flex-1 bg-transparent px-1 py-1 text-sm text-[#F8F8FA] placeholder-[#A7A7B5]/70 focus:outline-none min-w-0"
             />
 
             <button
@@ -975,7 +1098,7 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
       </section>
 
       {/* REGION 3 — MIDDLE-RIGHT 3 STACKED SECURITY GLASS CARDS (~20-23% xl desktop) */}
-      <aside className="hidden xl:flex xl:w-[23%] min-w-[260px] flex-col min-h-0 panel-enter">
+      <aside aria-label="Security telemetry panel" className="hidden xl:flex xl:w-[23%] min-w-[260px] flex-col min-h-0 panel-enter">
         <SecurityColumn
           gatewayHealthy={gatewayHealthy}
           sessionFrozen={sessionFrozen}
@@ -985,12 +1108,12 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
           recentBackendEvents={recentSecurityEvents}
           recentActivityRecords={recentActivityRecords}
           onViewAllSecurity={onNavigateSecurity}
-          onInspectDetails={() => setDrawerOpen(true)}
+          onInspectDetails={handleInspectSecurity}
         />
       </aside>
 
       {/* REGION 4 — FAR-RIGHT CINEMATIC ARMORED ROBOT + STATUS PANEL (~29-31% desktop) */}
-      <section className="hidden md:flex md:w-[320px] lg:w-[340px] xl:w-[31%] flex-col min-h-0 shrink-0 panel-enter">
+      <section aria-label="Armored AI Robot Guard" className="hidden md:flex md:w-[320px] lg:w-[340px] xl:w-[31%] flex-col min-h-0 shrink-0 panel-enter">
         <RobotAssistant
           state={robotState}
           gatewayHealthy={gatewayHealthy}
@@ -1003,32 +1126,38 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
           autoSpeak={voice.autoSpeak}
           onMicToggle={handleMicToggle}
           onToggleMute={handleToggleMute}
-          onToggleAutoSpeak={() => voice.setAutoSpeak(!voice.autoSpeak)}
+          onToggleAutoSpeak={handleToggleAutoSpeak}
           onStopSpeaking={voice.stopSpeaking}
-          onInspectSecurity={() => setDrawerOpen(true)}
+          onInspectSecurity={handleInspectSecurity}
         />
       </section>
 
       {/* COLLAPSIBLE DRAWER FOR MEDIUM SCREENS & DETAILED SIP EVIDENCE INSPECTION */}
       {drawerOpen && (
-        <div className="fixed inset-0 z-50 flex justify-end">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Security Details and Evidence"
+          className="fixed inset-0 z-50 flex justify-end"
+        >
           <div
             className="fixed inset-0 bg-black/70 backdrop-blur-xs"
-            onClick={() => setDrawerOpen(false)}
+            onClick={handleCloseDrawer}
+            aria-hidden="true"
           />
           <aside className="relative z-10 w-full max-w-md glass-panel border-l border-white/15 flex flex-col h-full">
             <div className="h-14 px-5 border-b border-white/[0.08] flex items-center justify-between shrink-0">
               <div className="flex items-center space-x-2 text-sm font-semibold text-[#F8F8FA]">
-                <ShieldCheck className="w-4 h-4 text-[#FF304C]" />
+                <ShieldCheck className="w-4 h-4 text-[#FF304C]" aria-hidden="true" />
                 <span>Security Details & Evidence</span>
               </div>
               <button
                 type="button"
-                onClick={() => setDrawerOpen(false)}
-                aria-label="Close drawer"
+                onClick={handleCloseDrawer}
+                aria-label="Close security details drawer"
                 className="p-1.5 rounded-lg text-[#A7A7B5] hover:text-[#F8F8FA]"
               >
-                <X className="w-4 h-4" />
+                <X className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
 

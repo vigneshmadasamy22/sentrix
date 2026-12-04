@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo } from 'react';
 import {
   ShieldCheck,
   ShieldAlert,
@@ -50,7 +50,7 @@ function formatRelativeTime(iso?: string): string {
 
 const READ_PREFIXES = ['get_', 'list_', 'read_', 'search_', 'lookup_'];
 
-export const SecurityColumn: React.FC<SecurityColumnProps> = ({
+export const SecurityColumn: React.FC<SecurityColumnProps> = memo(({
   gatewayHealthy,
   sessionFrozen,
   robotState,
@@ -356,7 +356,7 @@ export const SecurityColumn: React.FC<SecurityColumnProps> = ({
               <div className="text-[10px] uppercase tracking-wider text-[#A7A7B5] mb-1">
                 Restricted / Approval-Gated
               </div>
-              <div className="text-[10.5px] font-mono text-[#FF304C] truncate" title={restrictedList.join(', ')}>
+              <div className="text-[10.5px] font-mono text-[#FF8C9A] truncate" title={restrictedList.join(', ')}>
                 {restrictedList.length > 0 ? restrictedList.slice(0, 3).join(', ') : 'Default-Deny Policy Active'}
               </div>
             </div>
@@ -365,4 +365,4 @@ export const SecurityColumn: React.FC<SecurityColumnProps> = ({
       </div>
     </div>
   );
-};
+});

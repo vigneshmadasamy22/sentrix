@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { memo, useEffect, useState } from 'react';
 import {
   Shield,
   ShieldAlert,
@@ -97,7 +97,7 @@ function mapStatusCardMeta(
   }
 }
 
-export const RobotAssistant: React.FC<RobotAssistantProps> = ({
+export const RobotAssistant: React.FC<RobotAssistantProps> = memo(({
   state,
   gatewayHealthy = true,
   speakingPulse = false,
@@ -743,6 +743,8 @@ export const RobotAssistant: React.FC<RobotAssistantProps> = ({
                 <button
                   type="button"
                   onClick={onToggleAutoSpeak}
+                  aria-pressed={autoSpeak}
+                  aria-label={autoSpeak ? 'Turn auto-speak voice off' : 'Turn auto-speak voice on'}
                   className={`px-2 py-0.5 rounded-full text-[10.5px] border transition ${
                     autoSpeak
                       ? 'bg-[#FF304C]/20 border-[#FF304C]/60 text-[#F8F8FA]'
@@ -757,10 +759,11 @@ export const RobotAssistant: React.FC<RobotAssistantProps> = ({
                 <button
                   type="button"
                   onClick={onToggleMute}
+                  aria-pressed={muted}
                   aria-label={muted ? 'Unmute voice' : 'Mute voice'}
                   className="p-1 rounded-full bg-white/[0.04] border border-white/10 text-[#A7A7B5] hover:text-[#F8F8FA] transition"
                 >
-                  {muted ? <VolumeX className="w-3 h-3 text-[#FF304C]" /> : <Volume2 className="w-3 h-3" />}
+                  {muted ? <VolumeX className="w-3 h-3 text-[#FF304C]" aria-hidden="true" /> : <Volume2 className="w-3 h-3" aria-hidden="true" />}
                 </button>
               )}
             </div>
@@ -769,4 +772,4 @@ export const RobotAssistant: React.FC<RobotAssistantProps> = ({
       )}
     </div>
   );
-};
+});

@@ -95,6 +95,84 @@ export const api = {
     return handleJson(res);
   },
 
+  async streamWorkspaceChat(
+    payload: {
+      session_id: string;
+      task_id: string;
+      message: string;
+      attachment_ids?: string[];
+      provider?: string;
+    },
+    handlers: {
+      onStart?: (meta: { request_id: string; trace_id: string; provider: string; model: string; is_real_ai: boolean }) => void;
+      onToken?: (delta: string) => void;
+      onToolTrace?: (trace: any) => void;
+      onError?: (message: string) => void;
+      onDone?: (result: any) => void;
+    },
+    signal?: AbortSignal
+  ): Promise<any> {
+    const res = await fetch(`${BASE_URL}/workspace/chat/stream`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    });
+    if (!res.ok) {
+      const txt = await res.text();
+      let detail = txt;
+      try {
+        const parsed = JSON.parse(txt);
+        detail = parsed.detail?.message || parsed.detail || txt;
+      } catch {
+        // non-JSON body
+      }
+      throw new Error(typeof detail === 'string' ? detail : JSON.stringify(detail));
+    }
+    const reader = res.body?.getReader();
+    if (!reader) {
+      return null;
+    }
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let finalResult: any = null;
+
+    const processLine = (line: string) => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      const evt = JSON.parse(trimmed);
+      if (evt.type === 'start') handlers.onStart?.(evt);
+      else if (evt.type === 'token' && typeof evt.delta === 'string') handlers.onToken?.(evt.delta);
+      else if (evt.type === 'tool_trace' && evt.trace) handlers.onToolTrace?.(evt.trace);
+      else if (evt.type === 'error') handlers.onError?.(evt.message || 'Streaming error');
+      else if (evt.type === 'done' && evt.result) {
+        finalResult = evt.result;
+        handlers.onDone?.(evt.result);
+      }
+    };
+
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let nlIdx = buffer.indexOf('\n');
+        while (nlIdx !== -1) {
+          const line = buffer.slice(0, nlIdx);
+          buffer = buffer.slice(nlIdx + 1);
+          processLine(line);
+          nlIdx = buffer.indexOf('\n');
+        }
+      }
+      if (buffer.trim()) {
+        processLine(buffer);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    return finalResult;
+  },
+
   async getChatHistory(sessionId: string): Promise<ConversationMessage[]> {
     const res = await fetch(`${BASE_URL}/workspace/history?session_id=${encodeURIComponent(sessionId)}`);
     return handleJson(res);
