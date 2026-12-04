@@ -1,63 +1,91 @@
 import React from 'react';
-import { Cpu, Lock, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { Shield, Menu, User } from 'lucide-react';
 import { ProviderStatus } from '../types';
 
 interface HeaderProps {
-  title: string;
   providerStatus: ProviderStatus | null;
   gatewayHealthy: boolean;
   sessionFrozen: boolean;
+  onOpenMobileNav: () => void;
+  onNavigateSettings: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
-  title,
   providerStatus,
   gatewayHealthy,
   sessionFrozen,
+  onOpenMobileNav,
+  onNavigateSettings,
 }) => {
   return (
-    <header className="h-16 border-b border-[rgba(0,229,255,0.12)] bg-[#0B1929]/85 backdrop-blur-md px-6 flex items-center justify-between shrink-0">
-      <div>
-        <h1 className="text-sm font-semibold text-[#E6F1FF]">{title}</h1>
-        <p className="text-[11px] text-[#8496AA]">
-          Task-scoped runtime authorization for AI tools and uploaded content
-        </p>
-      </div>
-
-      <div className="flex items-center space-x-3">
-        {/* AI Provider Indicator */}
-        <div
-          className={`flex items-center space-x-2 px-3 py-1.5 rounded-xl text-xs font-mono border ${
-            providerStatus?.is_real_ai
-              ? 'bg-[rgba(0,212,166,0.10)] text-[#00D4A6] border-[rgba(0,212,166,0.30)]'
-              : 'bg-[rgba(255,176,32,0.10)] text-[#FFB020] border-[rgba(255,176,32,0.30)]'
-          }`}
+    <header className="h-14 border-b border-[#1E1E22] bg-[#050505]/95 backdrop-blur-sm px-4 md:px-6 flex items-center justify-between shrink-0 z-20">
+      {/* Left: Mobile Drawer Trigger + Shield Logo + Title */}
+      <div className="flex items-center space-x-3 min-w-0">
+        <button
+          type="button"
+          onClick={onOpenMobileNav}
+          aria-label="Open navigation menu"
+          className="md:hidden p-1.5 rounded-lg text-[#A1A1AA] hover:text-[#F5F5F5] hover:bg-[#171717] transition"
         >
-          <Cpu className="w-3.5 h-3.5" />
-          <span>
-            {providerStatus
-              ? `${providerStatus.active_provider}: ${providerStatus.active_model}`
-              : 'Checking AI provider...'}
-          </span>
+          <Menu className="w-5 h-5" />
+        </button>
+
+        <div className="w-8 h-8 rounded-lg bg-[#171717] border border-[#EF3340]/40 flex items-center justify-center shadow-[0_0_16px_-4px_rgba(239,51,64,0.35)] shrink-0">
+          <Shield className="w-4 h-4 text-[#EF3340]" />
         </div>
 
-        {/* Session Lock / Gateway Health */}
+        <div className="min-w-0">
+          <div className="text-xs sm:text-sm font-semibold tracking-wide text-[#F5F5F5] truncate">
+            LIVE SECURITY GUARD
+          </div>
+          <div className="text-[11px] text-[#A1A1AA] truncate">
+            Your Secure AI Assistant
+          </div>
+        </div>
+      </div>
+
+      {/* Right: Compact Guard Active Indicator + User Profile Icon */}
+      <div className="flex items-center space-x-2.5 shrink-0">
         {sessionFrozen ? (
-          <div className="flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs font-mono bg-[#FF3B55]/15 text-[#FF3B55] border border-[#FF3B55]/40">
-            <Lock className="w-3.5 h-3.5" />
-            <span>SESSION FROZEN</span>
+          <div
+            className="flex items-center space-x-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-[#EF3340]/15 text-[#EF3340] border border-[#EF3340]/45"
+            title="Session frozen: all tool execution halted"
+          >
+            <span className="w-1.5 h-1.5 rounded-full bg-[#EF3340]" />
+            <span>Session Frozen</span>
           </div>
         ) : gatewayHealthy ? (
-          <div className="flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs font-mono bg-[rgba(16,36,58,0.80)] text-[#A7B8CC] border border-[rgba(0,229,255,0.18)]">
-            <CheckCircle2 className="w-3.5 h-3.5 text-[#00D4A6]" />
-            <span>Gateway Enforcing</span>
+          <div
+            className="flex items-center space-x-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-[#171717] text-[#F5F5F5] border border-[#26262B]"
+            title={
+              providerStatus
+                ? `Model: ${providerStatus.active_provider} (${providerStatus.active_model})`
+                : 'Security Gateway enforcing task contracts'
+            }
+          >
+            <span className="w-1.5 h-1.5 rounded-full bg-[#EF3340] shadow-[0_0_8px_#EF3340]" />
+            <span>Guard Active</span>
           </div>
         ) : (
-          <div className="flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs font-mono bg-[#FF3B55]/15 text-[#FF3B55] border border-[#FF3B55]/40">
-            <AlertCircle className="w-3.5 h-3.5" />
-            <span>Gateway Disconnected</span>
+          <div className="flex items-center space-x-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-[#EF3340]/15 text-[#EF3340] border border-[#EF3340]/45">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#EF3340]" />
+            <span>Gateway Offline</span>
           </div>
         )}
+
+        <button
+          type="button"
+          onClick={onNavigateSettings}
+          title={
+            providerStatus
+              ? `Operator Profile · ${providerStatus.active_provider}: ${providerStatus.active_model}`
+              : 'Operator Profile & Settings'
+          }
+          aria-label="User profile and settings"
+          className="w-8 h-8 rounded-full bg-[#171717] border border-[#26262B] hover:border-[#EF3340]/50 flex items-center justify-center text-[#A1A1AA] hover:text-[#F5F5F5] transition"
+        >
+          <User className="w-4 h-4" />
+        </button>
       </div>
     </header>
   );

@@ -1,67 +1,107 @@
-﻿@tailwind base;
+@tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
-  body {
-    background-color: #07111F;
-    color: #E6F1FF;
-    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  html,
+  body,
+  #root {
+    background-color: #050505;
+    color: #F5F5F5;
+    font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+    height: 100%;
     overflow-x: hidden;
   }
 }
 
-.ambient-background {
-  background-color: #07111F;
-  background-image: 
-    radial-gradient(circle at 20% 15%, rgba(0, 229, 255, 0.08) 0%, transparent 45%),
-    radial-gradient(circle at 80% 85%, rgba(0, 212, 166, 0.06) 0%, transparent 45%),
-    radial-gradient(circle at 50% 50%, rgba(11, 25, 41, 0.95) 0%, #07111F 100%);
-  min-height: 100vh;
-}
-
-.glass-panel {
-  background: rgba(16, 36, 58, 0.72);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(0, 229, 255, 0.18);
-  box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
-}
-
-.glass-panel-glow {
-  background: rgba(16, 36, 58, 0.78);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border: 1px solid rgba(0, 229, 255, 0.35);
-  box-shadow: 0 0 25px -5px rgba(0, 229, 255, 0.20), 0 8px 32px 0 rgba(0, 0, 0, 0.45);
-}
-
-.glass-card {
-  background: rgba(13, 29, 47, 0.70);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(0, 229, 255, 0.14);
-  transition: all 0.25s ease-in-out;
-}
-
-.glass-card:hover {
-  background: rgba(20, 44, 71, 0.82);
-  border-color: rgba(0, 229, 255, 0.35);
-  box-shadow: 0 0 20px -3px rgba(0, 229, 255, 0.15);
-}
-
-/* Custom dark cyan scrollbar */
+/* Minimal dark scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #07111F;
+  background: #050505;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(0, 229, 255, 0.20);
-  border-radius: 3px;
+  background: #27272A;
+  border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(0, 229, 255, 0.45);
+  background: rgba(239, 51, 64, 0.5);
+}
+
+/* GPU-friendly Robot Animation Keyframes */
+@keyframes robot-float {
+  0%, 100% {
+    transform: translate3d(0, 0px, 0);
+  }
+  50% {
+    transform: translate3d(0, -10px, 0);
+  }
+}
+
+@keyframes robot-listen-pulse {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.07);
+    opacity: 0.85;
+  }
+}
+
+@keyframes robot-speak-wave {
+  0%, 100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes robot-protect-pulse {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.4;
+  }
+  45% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 0.85;
+  }
+}
+
+.robot-float-anim {
+  animation: robot-float 4.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+.robot-listen-ring {
+  animation: robot-listen-pulse 1.5s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.robot-protect-ring {
+  animation: robot-protect-pulse 0.9s ease-out 2;
+  will-change: transform, opacity;
+}
+
+.robot-speak-bar {
+  transform-origin: center;
+  animation: robot-speak-wave 0.48s ease-in-out infinite;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .robot-float-anim,
+  .robot-listen-ring,
+  .robot-protect-ring,
+  .robot-speak-bar {
+    animation: none !important;
+    transition: none !important;
+  }
 }

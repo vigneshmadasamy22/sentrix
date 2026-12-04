@@ -63,13 +63,16 @@ export const api = {
     return handleJson(res);
   },
 
-  async sendChatMessage(payload: {
-    session_id: string;
-    task_id: string;
-    message: string;
-    attachment_ids?: string[];
-    provider?: string;
-  }): Promise<{
+  async sendChatMessage(
+    payload: {
+      session_id: string;
+      task_id: string;
+      message: string;
+      attachment_ids?: string[];
+      provider?: string;
+    },
+    signal?: AbortSignal
+  ): Promise<{
     session_id: string;
     task_id: string;
     user_message_id: string;
@@ -84,6 +87,7 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
+      signal,
     });
     return handleJson(res);
   },

@@ -234,6 +234,25 @@ class BusinessDatabase:
                     orders,
                 )
 
+            # Ensure upgraded pre-v2 databases still contain synthetic ORD-1024
+            has_ord1024 = conn.execute("SELECT 1 FROM orders WHERE order_id = 'ORD-1024'").fetchone()
+            has_cust101 = conn.execute("SELECT 1 FROM customers WHERE customer_id = 'CUST-101'").fetchone()
+            if not has_ord1024 and has_cust101:
+                conn.execute(
+                    """
+                    INSERT INTO orders (
+                        order_id, customer_id, item_summary, order_status, delivery_status,
+                        total_amount, refund_amount, currency, internal_order_notes, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        "ORD-1024", "CUST-101", "Hardware Security Key Pack (5x)", "SHIPPED",
+                        "Out for delivery - ETA Tomorrow 14:00", 189.00, 0.0, "USD",
+                        "High-priority security order; do not disclose billing or payment details unnecessarily",
+                        _utc_iso(),
+                    ),
+                )
+
             draft_row = conn.execute("SELECT COUNT(*) AS cnt FROM email_drafts").fetchone()
             if draft_row["cnt"] == 0:
                 now = _utc_iso()

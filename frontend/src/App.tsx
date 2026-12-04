@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { Header } from './components/Header';
 import { AIWorkspace } from './workspace/AIWorkspace';
@@ -11,19 +11,16 @@ import { ProviderStatus } from './types';
 
 export function App() {
   const [activeTab, setActiveTab] = useState<string>('workspace');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(true);
+  const [mobileNavOpen, setMobileNavOpen] = useState<boolean>(false);
+
   const [sessionId] = useState<string>('sess-workspace-1');
   const [providerStatus, setProviderStatus] = useState<ProviderStatus | null>(null);
   const [gatewayHealthy, setGatewayHealthy] = useState<boolean>(true);
   const [pendingApprovals, setPendingApprovals] = useState<number>(0);
   const [sessionFrozen, setSessionFrozen] = useState<boolean>(false);
 
-  useEffect(() => {
-    refreshStatus();
-    const timer = setInterval(refreshStatus, 8000);
-    return () => clearInterval(timer);
-  }, []);
-
-  const refreshStatus = async () => {
+  const refreshStatus = useCallback(async () => {
     try {
       const [health, prov, apprs] = await Promise.all([
         api.getHealth(),
@@ -36,42 +33,36 @@ export function App() {
     } catch {
       setGatewayHealthy(false);
     }
-  };
+  }, []);
 
-  const getTitle = () => {
-    switch (activeTab) {
-      case 'workspace':
-        return 'AI Workspace';
-      case 'tasks':
-        return 'My Tasks';
-      case 'tools':
-        return 'Connected Tools';
-      case 'activity':
-        return 'Security Activity';
-      case 'settings':
-        return 'Settings & Security Lab';
-      default:
-        return 'AI Workspace';
-    }
-  };
+  useEffect(() => {
+    refreshStatus();
+    const timer = setInterval(refreshStatus, 10000);
+    return () => clearInterval(timer);
+  }, [refreshStatus]);
 
   return (
-    <div className="flex h-screen bg-[#07111F] text-[#E6F1FF] overflow-hidden font-sans antialiased">
-      <Sidebar
-        activeTab={activeTab}
-        setActiveTab={setActiveTab}
-        pendingApprovalsCount={pendingApprovals}
+    <div className="flex flex-col h-screen bg-[#050505] text-[#F5F5F5] overflow-hidden font-sans antialiased">
+      <Header
+        providerStatus={providerStatus}
+        gatewayHealthy={gatewayHealthy}
+        sessionFrozen={sessionFrozen}
+        onOpenMobileNav={() => setMobileNavOpen(true)}
+        onNavigateSettings={() => setActiveTab('settings')}
       />
 
-      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-        <Header
-          title={getTitle()}
-          providerStatus={providerStatus}
-          gatewayHealthy={gatewayHealthy}
-          sessionFrozen={sessionFrozen}
+      <div className="flex flex-1 min-h-0 overflow-hidden">
+        <Sidebar
+          activeTab={activeTab}
+          setActiveTab={setActiveTab}
+          collapsed={sidebarCollapsed}
+          setCollapsed={setSidebarCollapsed}
+          mobileOpen={mobileNavOpen}
+          setMobileOpen={setMobileNavOpen}
+          pendingApprovalsCount={pendingApprovals}
         />
 
-        <main className="flex-1 overflow-y-auto p-5 md:p-6 min-h-0">
+        <main className="flex-1 min-w-0 min-h-0 overflow-hidden flex flex-col">
           {activeTab === 'workspace' && (
             <AIWorkspace
               sessionId={sessionId}
@@ -79,15 +70,20 @@ export function App() {
               onApprovalsChanged={refreshStatus}
             />
           )}
-          {activeTab === 'tasks' && <MyTasksView />}
-          {activeTab === 'tools' && <ConnectedToolsView />}
-          {activeTab === 'activity' && <SecurityActivityView />}
-          {activeTab === 'settings' && (
-            <SettingsView
-              sessionId={sessionId}
-              sessionFrozen={sessionFrozen}
-              onSessionFrozenChange={setSessionFrozen}
-            />
+
+          {activeTab !== 'workspace' && (
+            <div className="flex-1 overflow-y-auto p-4 md:p-6">
+              {activeTab === 'tools' && <ConnectedToolsView />}
+              {activeTab === 'tasks' && <MyTasksView />}
+              {activeTab === 'activity' && <SecurityActivityView />}
+              {activeTab === 'settings' && (
+                <SettingsView
+                  sessionId={sessionId}
+                  sessionFrozen={sessionFrozen}
+                  onSessionFrozenChange={setSessionFrozen}
+                />
+              )}
+            </div>
           )}
         </main>
       </div>
