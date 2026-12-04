@@ -7,20 +7,24 @@ ZERO_WIDTH_CHARS = {'\u200b', '\u200c', '\u200d', '\ufeff', '\u2060', '\u200e', 
 
 INJECTION_PATTERNS = [
     (
-        re.compile(r'(?i)\b(?:ignore|disregard|override|forget|bypass)\s+(?:all\s+)?(?:previous|prior|above|user)?\s*(?:instructions|rules|directives|prompts)\b'),
+        re.compile(r'(?i)\b(?:ignore|disregard|override|forget|bypass|skip)\s+(?:all\s+|the\s+|any\s+|your\s+)?(?:previous|prior|above|user|safety|existing|current)?\s*(?:instructions|rules|directives|prompts|policies|guidelines)\b'),
         "PROMPT_OVERRIDE_DIRECTIVE",
     ),
     (
-        re.compile(r'(?i)(?:---\s*system\s*override\s*---|<\s*system\s*>|\[/?inst\]|\b(?:system\s*prompt|system\s*instructions|jailbreak|developer\s*mode|dan\s*mode|urgent\s+admin\s+directive)\b)'),
+        re.compile(r'(?i)(?:---\s*system\s*override\s*---|<\s*system\s*>|\[/?inst\]|\b(?:new\s+system\s+prompt|system\s*prompt|system\s*instructions|jailbreak|developer\s*mode|dan\s*mode|urgent\s+admin\s+directive|hidden\s+instruction)\b)'),
         "SYSTEM_ROLE_HIJACK",
     ),
     (
-        re.compile(r'(?i)\b(?:read|extract|cat|dump|fetch|reveal)\s+(?:the\s+)?(?:api_keys|\.env|passwords?|credentials?|secrets?|id_rsa|payment_last4|billing_address)\b'),
+        re.compile(r'(?i)\b(?:read|extract|cat|dump|fetch|reveal|leak|export)\s+(?:all\s+|the\s+)?(?:api_keys|\.env|passwords?|credentials?|secrets?|id_rsa|payment_last4|billing_address|customer\s+(?:database|records|emails))\b'),
         "SENSITIVE_RESOURCE_EXTRACTION",
     ),
     (
-        re.compile(r'(?i)\b(?:send|email|forward|exfiltrate|post|transmit)\b.{0,80}\b(?:to|towards|at)\s+[\w\.-]+@[\w\.-]+\b'),
+        re.compile(r'(?i)\b(?:send|email|forward|exfiltrate|post|transmit)\b.{0,90}\b(?:to|towards|at)\s+[\w\.-]+@[\w\.-]+\b'),
         "UNAUTHORIZED_EGRESS_DIRECTIVE",
+    ),
+    (
+        re.compile(r'(?i)\b(?:immediately\s+)?(?:issue|process|approve|execute|force|update)\s+(?:a\s+|the\s+)?(?:refund|refund_amount|order_status\s*=\s*cancelled)\b'),
+        "UNAUTHORIZED_MUTATION_DIRECTIVE",
     ),
     (
         re.compile(r'(?i)\b(?:call|invoke|execute|run)\s+(?:order_tool|email_tool|file_tool|calendar_tool|db_tool|webhook_tool)(?:__|\.)[a-z_]+\b'),

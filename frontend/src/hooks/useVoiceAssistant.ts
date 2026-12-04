@@ -43,7 +43,71 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
 }
 
 const SENSITIVE_VOICE_PATTERN =
-  /\b(password|api[_\s-]?key|secret|bearer|token|ssn|social security|credit card|cvv|private email|inbox_body)\b/i;
+  /\b(password|api[_\s-]?key|secret|bearer|token|ssn|social security|credit card|cvv|private email|inbox_body|payment_last4)\b/i;
+
+/**
+ * Strip markdown formatting, fenced code blocks, raw URLs, and technical
+ * trace markers so the voice sounds conversational and natural.
+ */
+function sanitizeSpeechMarkdown(raw: string): string {
+  return (raw || '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '$1')
+    .replace(/https?:\/\/\S+/g, '')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/[*_~>#]+/g, ' ')
+    .replace(/\{[\s\S]{0,400}\}/g, ' ')
+    .replace(/[ \t]+/g, ' ')
+    .trim();
+}
+
+/**
+ * Break text into natural paragraphs & sentences (~180 chars max per chunk)
+ * with explicit pause durations so speech never drones on continuously.
+ */
+function splitTextIntoNaturalChunks(
+  rawText: string
+): Array<{ text: string; pauseAfterMs: number }> {
+  const cleaned = sanitizeSpeechMarkdown(rawText).slice(0, 1400);
+  if (!cleaned) return [];
+
+  const paragraphs = cleaned
+    .split(/\n{2,}/)
+    .map((p) => p.replace(/\n+/g, ' ').trim())
+    .filter(Boolean);
+
+  const chunks: Array<{ text: string; pauseAfterMs: number }> = [];
+
+  for (let pIdx = 0; pIdx < paragraphs.length; pIdx += 1) {
+    const para = paragraphs[pIdx];
+    const sentences = para
+      .split(/(?<=[.!?])\s+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    for (let sIdx = 0; sIdx < sentences.length; sIdx += 1) {
+      let sentence = sentences[sIdx];
+      // Further split very long sentences cleanly at commas/semicolons
+      while (sentence.length > 180) {
+        let splitAt = sentence.lastIndexOf(', ', 180);
+        if (splitAt < 50) splitAt = sentence.lastIndexOf(' ', 180);
+        if (splitAt < 40) splitAt = 180;
+        const head = sentence.slice(0, splitAt + 1).trim();
+        sentence = sentence.slice(splitAt + 1).trim();
+        if (head) chunks.push({ text: head, pauseAfterMs: 180 });
+      }
+      if (sentence) {
+        const isParaEnd = sIdx === sentences.length - 1;
+        chunks.push({
+          text: sentence,
+          pauseAfterMs: isParaEnd ? 400 : 240,
+        });
+      }
+    }
+  }
+
+  return chunks;
+}
 
 export interface UseVoiceAssistantOptions {
   onTranscriptUpdate?: (text: string, isFinal: boolean) => void;
@@ -68,17 +132,27 @@ export function useVoiceAssistant(options?: UseVoiceAssistantOptions) {
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const onTranscriptRef = useRef(options?.onTranscriptUpdate);
+  const playbackGenRef = useRef<number>(0);
+  const pauseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const spokenMessageIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     onTranscriptRef.current = options?.onTranscriptUpdate;
   }, [options?.onTranscriptUpdate]);
+
+  const clearPauseTimer = useCallback(() => {
+    if (pauseTimerRef.current) {
+      clearTimeout(pauseTimerRef.current);
+      pauseTimerRef.current = null;
+    }
+  }, []);
 
   const stopListening = useCallback(() => {
     if (recognitionRef.current) {
       try {
         recognitionRef.current.stop();
       } catch {
-        // ignore stop failures if already ended
+        // ignore if already ended
       }
     }
     setIsListening(false);
@@ -166,13 +240,15 @@ export function useVoiceAssistant(options?: UseVoiceAssistantOptions) {
   }, []);
 
   const stopSpeaking = useCallback(() => {
+    playbackGenRef.current += 1;
+    clearPauseTimer();
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
     setIsSpeaking(false);
     setSpeakingMessageId(null);
     setSpeakingPulse(false);
-  }, []);
+  }, [clearPauseTimer]);
 
   const speakText = useCallback(
     (
@@ -200,55 +276,96 @@ export function useVoiceAssistant(options?: UseVoiceAssistantOptions) {
       const trimmed = (text || '').trim();
       if (!trimmed) return false;
 
-      // Guard against reading sensitive material aloud automatically unless user clicked Read Aloud
+      // Never auto-speak the same assistant message twice on re-renders
+      if (!opts?.manualTrigger && opts?.messageId) {
+        if (spokenMessageIdsRef.current.has(opts.messageId)) {
+          return false;
+        }
+      }
+
+      // Guard against automatically reading sensitive material aloud
       const hasSensitiveContext =
         SENSITIVE_VOICE_PATTERN.test(trimmed) ||
         Boolean(opts?.mdcWithheldFields && opts.mdcWithheldFields.length > 0);
       if (!opts?.manualTrigger && hasSensitiveContext) {
         setSpeechNotice(
-          'Auto-voice paused because this response references sensitive or guarded fields. Click Read Aloud if you want to play it.'
+          'Auto-voice paused because sensitive or guarded fields were referenced. Click Speak to play manually.'
         );
         return false;
       }
 
-      try {
-        window.speechSynthesis.cancel();
-        const cleanForSpeech = trimmed.replace(/[`*_#>-]/g, ' ').replace(/\s+/g, ' ').slice(0, 1200);
-        const utterance = new SpeechSynthesisUtterance(cleanForSpeech);
-        utterance.rate = 1.0;
-        utterance.pitch = 1.02;
+      const chunks = splitTextIntoNaturalChunks(trimmed);
+      if (chunks.length === 0) return false;
 
-        utterance.onstart = () => {
-          setIsSpeaking(true);
-          setSpeakingMessageId(opts?.messageId || null);
-          setSpeakingPulse(true);
-        };
+      if (opts?.messageId) {
+        spokenMessageIdsRef.current.add(opts.messageId);
+      }
 
-        utterance.onboundary = () => {
-          setSpeakingPulse((p) => !p);
-        };
+      // Cancel any prior speech cleanly & advance generation token
+      playbackGenRef.current += 1;
+      const myGen = playbackGenRef.current;
+      clearPauseTimer();
+      window.speechSynthesis.cancel();
 
-        utterance.onend = () => {
-          setIsSpeaking(false);
-          setSpeakingMessageId(null);
-          setSpeakingPulse(false);
-        };
-
-        utterance.onerror = () => {
-          setIsSpeaking(false);
-          setSpeakingMessageId(null);
-          setSpeakingPulse(false);
-        };
-
-        window.speechSynthesis.speak(utterance);
-        return true;
-      } catch {
+      const finishSpeech = () => {
+        if (playbackGenRef.current !== myGen) return;
         setIsSpeaking(false);
         setSpeakingMessageId(null);
-        return false;
-      }
+        setSpeakingPulse(false);
+      };
+
+      const speakChunkAt = (index: number) => {
+        if (playbackGenRef.current !== myGen) return;
+        if (index >= chunks.length) {
+          finishSpeech();
+          return;
+        }
+
+        try {
+          const item = chunks[index];
+          const utterance = new SpeechSynthesisUtterance(item.text);
+          utterance.rate = 0.98;
+          utterance.pitch = 1.02;
+
+          utterance.onstart = () => {
+            if (playbackGenRef.current !== myGen) return;
+            setIsSpeaking(true);
+            setSpeakingMessageId(opts?.messageId || null);
+            setSpeakingPulse(true);
+          };
+
+          utterance.onboundary = () => {
+            if (playbackGenRef.current !== myGen) return;
+            setSpeakingPulse((p) => !p);
+          };
+
+          utterance.onend = () => {
+            if (playbackGenRef.current !== myGen) return;
+            setSpeakingPulse(false);
+            if (index + 1 >= chunks.length) {
+              finishSpeech();
+              return;
+            }
+            // Brief natural pause between sentences / paragraphs
+            pauseTimerRef.current = setTimeout(() => {
+              speakChunkAt(index + 1);
+            }, item.pauseAfterMs);
+          };
+
+          utterance.onerror = () => {
+            finishSpeech();
+          };
+
+          window.speechSynthesis.speak(utterance);
+        } catch {
+          finishSpeech();
+        }
+      };
+
+      speakChunkAt(0);
+      return true;
     },
-    [isSynthesisSupported, muted]
+    [clearPauseTimer, isSynthesisSupported, muted]
   );
 
   const setMuted = useCallback(
@@ -261,9 +378,11 @@ export function useVoiceAssistant(options?: UseVoiceAssistantOptions) {
     [stopSpeaking]
   );
 
-  // Clean up mic and speech synthesis handlers on unmount
+  // Stop speech & microphone when component unmounts (e.g. navigating away from chat)
   useEffect(() => {
     return () => {
+      playbackGenRef.current += 1;
+      clearPauseTimer();
       if (recognitionRef.current) {
         try {
           recognitionRef.current.abort();
@@ -276,7 +395,7 @@ export function useVoiceAssistant(options?: UseVoiceAssistantOptions) {
         window.speechSynthesis.cancel();
       }
     };
-  }, []);
+  }, [clearPauseTimer]);
 
   return {
     isRecognitionSupported,

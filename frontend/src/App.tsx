@@ -11,7 +11,7 @@ import { ProviderStatus } from './types';
 
 export function App() {
   const [activeTab, setActiveTab] = useState<string>('workspace');
-  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(true);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [mobileNavOpen, setMobileNavOpen] = useState<boolean>(false);
 
   const [sessionId] = useState<string>('sess-workspace-1');
@@ -42,7 +42,7 @@ export function App() {
   }, [refreshStatus]);
 
   return (
-    <div className="flex flex-col h-screen bg-[#050505] text-[#F5F5F5] overflow-hidden font-sans antialiased">
+    <div className="flex flex-col h-screen crimson-ambient-shell text-[#F5F5F5] overflow-hidden font-sans antialiased">
       <Header
         providerStatus={providerStatus}
         gatewayHealthy={gatewayHealthy}

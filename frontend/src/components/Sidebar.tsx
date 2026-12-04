@@ -2,8 +2,8 @@ import React from 'react';
 import {
   MessageSquare,
   Wrench,
-  ClipboardCheck,
-  ShieldAlert,
+  ClipboardList,
+  Activity,
   Settings,
   PanelLeftClose,
   PanelLeftOpen,
@@ -30,10 +30,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   pendingApprovalsCount,
 }) => {
   const navItems = [
-    { id: 'workspace', label: 'AI Chat', icon: MessageSquare },
+    { id: 'workspace', label: 'AI Workspace', icon: MessageSquare },
+    { id: 'tasks', label: 'My Tasks', icon: ClipboardList },
     { id: 'tools', label: 'Connected Tools', icon: Wrench },
-    { id: 'tasks', label: 'My Tasks', icon: ClipboardCheck },
-    { id: 'activity', label: 'Security Activity', icon: ShieldAlert },
+    { id: 'activity', label: 'Security Activity', icon: Activity },
     { id: 'settings', label: 'Settings', icon: Settings },
   ];
 
@@ -43,7 +43,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   const renderLinks = (isCollapsed: boolean) => (
-    <nav className="p-2 space-y-1">
+    <nav className="p-2.5 space-y-1.5">
       {navItems.map((item) => {
         const Icon = item.icon;
         const isActive = activeTab === item.id;
@@ -54,11 +54,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onClick={() => handleSelect(item.id)}
             title={isCollapsed ? item.label : undefined}
             className={`w-full flex items-center ${
-              isCollapsed ? 'justify-center px-2' : 'justify-between px-3'
+              isCollapsed ? 'justify-center px-2' : 'justify-between px-3.5'
             } py-2.5 rounded-xl text-xs font-medium transition ${
               isActive
-                ? 'bg-[#171717] text-[#F5F5F5] border border-[#EF3340]/45 shadow-[0_0_16px_-6px_rgba(239,51,64,0.35)]'
-                : 'text-[#A1A1AA] hover:text-[#F5F5F5] hover:bg-[#101010] border border-transparent'
+                ? 'bg-gradient-to-r from-[#260B0F] to-[#13080A] text-[#F5F5F5] border border-[#EF3340]/60 shadow-[0_0_20px_-6px_rgba(239,51,64,0.45)]'
+                : 'text-[#A1A1AA] hover:text-[#F5F5F5] hover:bg-[#121214]/80 border border-transparent'
             }`}
           >
             <span className={`flex items-center ${isCollapsed ? '' : 'space-x-3'}`}>
@@ -70,7 +70,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </span>
 
             {!isCollapsed && item.id === 'workspace' && pendingApprovalsCount > 0 && (
-              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-[#EF3340]/20 text-[#EF3340] border border-[#EF3340]/40">
+              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-[#EF3340]/20 text-[#EF3340] border border-[#EF3340]/45">
                 {pendingApprovalsCount}
               </span>
             )}
@@ -82,21 +82,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <>
-      {/* Desktop / Tablet Slim Collapsible Sidebar */}
+      {/* Desktop Slim Left Navigation matching reference */}
       <aside
-        className={`hidden md:flex flex-col justify-between bg-[#080809] border-r border-[#1E1E22] shrink-0 transition-all duration-200 ${
-          collapsed ? 'w-14' : 'w-52'
+        className={`hidden md:flex flex-col justify-between bg-transparent border-r border-[#181416] shrink-0 transition-all duration-200 ${
+          collapsed ? 'w-16' : 'w-48'
         }`}
       >
-        <div className="pt-2">{renderLinks(collapsed)}</div>
+        <div className="pt-3">{renderLinks(collapsed)}</div>
 
-        <div className="p-2 border-t border-[#1E1E22] flex justify-center">
+        <div className="p-2.5 flex justify-center">
           <button
             type="button"
             onClick={() => setCollapsed(!collapsed)}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             title={collapsed ? 'Expand navigation' : 'Collapse navigation'}
-            className="w-full flex items-center justify-center py-2 rounded-lg text-[#71717A] hover:text-[#F5F5F5] hover:bg-[#171717] transition"
+            className="w-full flex items-center justify-center py-2 rounded-xl text-[#71717A] hover:text-[#F5F5F5] hover:bg-[#141416]/70 transition"
           >
             {collapsed ? (
               <PanelLeftOpen className="w-4 h-4" />
@@ -117,11 +117,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
             className="fixed inset-0 bg-black/75 backdrop-blur-xs"
             onClick={() => setMobileOpen(false)}
           />
-          <aside className="relative z-10 w-60 bg-[#0A0A0B] border-r border-[#242429] flex flex-col justify-between h-full">
+          <aside className="relative z-10 w-60 bg-[#0A0A0B] border-r border-[#241618] flex flex-col justify-between h-full">
             <div>
               <div className="h-14 px-4 border-b border-[#1E1E22] flex items-center justify-between">
                 <span className="text-xs font-semibold tracking-wide text-[#F5F5F5]">
-                  NAVIGATION
+                  LIVE SECURITY GUARD
                 </span>
                 <button
                   type="button"
@@ -135,7 +135,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {renderLinks(false)}
             </div>
             <div className="p-4 border-t border-[#1E1E22] text-[11px] text-[#71717A]">
-              All tool actions remain enforced by the backend Security Gateway.
+              Task-scoped AI operations enforced by Security Gateway.
             </div>
           </aside>
         </div>

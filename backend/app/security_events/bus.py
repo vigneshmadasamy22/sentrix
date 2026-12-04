@@ -113,15 +113,27 @@ class SecurityEventBus:
     async def stream_sse(self, session_id: str):
         """
         Async generator yielding SSE formatted backend security events.
-        Sends periodic keepalive comments so proxies/browsers keep the channel open.
+        Replays recent alerts/blocks from the last 10s upon subscribe so events
+        emitted right before EventSource connects are never lost.
         """
+        import json
+
         q = self.subscribe(session_id)
         try:
             yield ": connected\n\n"
+            now_utc = datetime.datetime.now(datetime.timezone.utc)
+            for evt in self.list_recent(session_id, limit=10):
+                if evt.get("event_type") in {"PROMPT_INJECTION_SUSPECTED", "TOOL_ACTION_BLOCKED", "HUMAN_APPROVAL_REQUIRED"}:
+                    try:
+                        ts = datetime.datetime.fromisoformat(evt["timestamp"])
+                        if (now_utc - ts).total_seconds() <= 10.0:
+                            yield f"event: security_event\ndata: {json.dumps(evt)}\n\n"
+                    except Exception:
+                        pass
+
             while True:
                 try:
-                    evt = await asyncio.to_thread(q.get, True, 15.0)
-                    import json
+                    evt = await asyncio.to_thread(q.get, True, 8.0)
                     yield f"event: security_event\ndata: {json.dumps(evt)}\n\n"
                 except queue.Empty:
                     yield ": keepalive\n\n"
