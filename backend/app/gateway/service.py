@@ -2,11 +2,12 @@ import datetime
 import json
 import threading
 import uuid
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from app.approval.approval_manager import ApprovalManager
 from app.audit.audit_logger import AuditLogger
+from app.data_minimization.mdc import MinimumDisclosureCompiler
 from app.database.models import (
     HumanApprovalModel,
     IncidentModel,
@@ -14,7 +15,9 @@ from app.database.models import (
     TaskContractModel,
     ToolRequestRecordModel,
 )
+from app.persistence.ape import AuthorizationPersistenceEngine
 from app.resources.business_db import BusinessDatabase
+from app.resources.sandbox_files import SandboxFileStore
 from app.security.crypto import (
     create_bound_execution_ticket,
     create_gateway_execution_ticket,
@@ -22,6 +25,7 @@ from app.security.crypto import (
 )
 from app.security.policy_engine import PolicyEngine
 from app.security.schemas import DecisionEnum, ExecutionResult, SecurityDecision, ToolRequest
+from app.security_evidence.sip import SecurityImpactProofEngine
 from app.tools.guarded_tools import global_guarded_tool_adapter
 from app.worker.tool_worker import ProtectedToolWorker
 
@@ -29,17 +33,51 @@ from app.worker.tool_worker import ProtectedToolWorker
 # Concurrency lock for atomic evaluate-audit-consume-execute sequence
 _gateway_execution_lock = threading.Lock()
 
+WORKER_MANAGED_TOOLS = {"order_tool", "email_tool", "file_tool", "calendar_tool"}
+
 
 class SecurityGatewayService:
     """
     Central Security Gateway (AI Action Firewall).
-    Orchestrates Task Contract loading, deterministic PolicyEngine evaluation,
-    atomic fail-closed audit logging, single-use human approval consumption,
-    signed ephemeral execution ticket minting, and ProtectedToolWorker invocation.
+    Orchestrates:
+    - Trusted Task Contract loading
+    - Persistent Security Restrictions (APE)
+    - Deterministic PolicyEngine evaluation
+    - Atomic fail-closed audit logging
+    - Single-use human approval consumption
+    - Security Impact Proof (SIP) before/after snapshots
+    - Signed ephemeral execution ticket minting & ProtectedToolWorker invocation
+    - Minimum Disclosure Compiler (MDC) field filtering
     """
 
     def __init__(self, worker: Optional[ProtectedToolWorker] = None):
-        self.worker = worker or ProtectedToolWorker(BusinessDatabase())
+        self.worker = worker or ProtectedToolWorker(BusinessDatabase(), SandboxFileStore())
+
+    @staticmethod
+    def _load_contract_dict(contract_model: Optional[TaskContractModel]) -> Optional[Dict[str, Any]]:
+        if not contract_model:
+            return None
+        raw_cats = getattr(contract_model, "permitted_data_categories", None)
+        try:
+            data_cats = json.loads(raw_cats) if raw_cats else ["ORDER_STATUS", "ORDER_SUMMARY", "CUSTOMER_IDENTITY"]
+        except Exception:
+            data_cats = ["ORDER_STATUS", "ORDER_SUMMARY", "CUSTOMER_IDENTITY"]
+
+        return {
+            "task_id": contract_model.task_id,
+            "user_id": contract_model.user_id,
+            "agent_id": contract_model.agent_id,
+            "permitted_tools": json.loads(contract_model.permitted_tools),
+            "permitted_operations": json.loads(contract_model.permitted_operations),
+            "permitted_resource_paths": json.loads(contract_model.permitted_resource_paths),
+            "permitted_destinations": json.loads(contract_model.permitted_destinations),
+            "permitted_data_categories": data_cats,
+            "required_approvals": json.loads(contract_model.required_approvals),
+            "action_budget": contract_model.action_budget,
+            "action_count": contract_model.action_count,
+            "expires_at": contract_model.expires_at,
+            "revoked": contract_model.revoked,
+        }
 
     def evaluate_request(
         self,
@@ -52,22 +90,7 @@ class SecurityGatewayService:
             .filter(TaskContractModel.task_id == req.task_id)
             .first()
         )
-        contract_dict: Optional[Dict[str, Any]] = None
-        if contract_model:
-            contract_dict = {
-                "task_id": contract_model.task_id,
-                "user_id": contract_model.user_id,
-                "agent_id": contract_model.agent_id,
-                "permitted_tools": json.loads(contract_model.permitted_tools),
-                "permitted_operations": json.loads(contract_model.permitted_operations),
-                "permitted_resource_paths": json.loads(contract_model.permitted_resource_paths),
-                "permitted_destinations": json.loads(contract_model.permitted_destinations),
-                "required_approvals": json.loads(contract_model.required_approvals),
-                "action_budget": contract_model.action_budget,
-                "action_count": contract_model.action_count,
-                "expires_at": contract_model.expires_at,
-                "revoked": contract_model.revoked,
-            }
+        contract_dict = self._load_contract_dict(contract_model)
 
         sess_model = (
             db.query(SessionStateModel)
@@ -98,7 +121,6 @@ class SecurityGatewayService:
                     "expires_at": appr_model.expires_at,
                 }
             else:
-                # Verify HMAC binding signature before honoring approval
                 binding_str = (
                     f"{appr_model.approval_id}|{appr_model.action_fingerprint}|"
                     f"{appr_model.target_resource}|{appr_model.destination}|APPROVED"
@@ -119,6 +141,28 @@ class SecurityGatewayService:
             session_frozen=session_frozen,
             authenticated_agent_id=authenticated_agent_id,
         )
+
+        # Enforce Authorization Persistence Engine (APE) task-scoped restrictions
+        if decision.decision == DecisionEnum.ALLOW and contract_dict:
+            is_restricted, rest_obj = AuthorizationPersistenceEngine.check_restrictions(
+                db=db,
+                task_id=req.task_id,
+                tool_id=req.tool_id,
+                operation=req.operation,
+                resource_id=req.resource_id,
+                destination=req.destination,
+                parameters=req.parameters,
+            )
+            if is_restricted and rest_obj:
+                decision = SecurityDecision(
+                    decision=DecisionEnum.BLOCK,
+                    policy_id="POL-APE",
+                    reason_code="PERSISTENT_RESTRICTION_ENFORCED",
+                    explanation=rest_obj.explanation,
+                    action_fingerprint=decision.action_fingerprint,
+                    policy_version=PolicyEngine.POLICY_VERSION,
+                    eligible_for_execution=False,
+                )
 
         # Register pending approval ticket when required
         if decision.decision == DecisionEnum.REQUIRE_APPROVAL:
@@ -164,8 +208,9 @@ class SecurityGatewayService:
         authenticated_agent_id: Optional[str] = None,
     ) -> ExecutionResult:
         """
-        Atomic evaluate -> pre-audit (fail-closed) -> consume single-use approval ->
-        mint signed execution ticket -> execute protected tool -> record outcome.
+        Atomic evaluate -> APE check/persist -> pre-audit (fail-closed) ->
+        before-state SIP snapshot -> consume approval -> mint bound ticket ->
+        execute worker -> MDC minimization -> after-state SIP proof -> outcome audit.
         """
         with _gateway_execution_lock:
             decision = self.evaluate_request(
@@ -174,22 +219,36 @@ class SecurityGatewayService:
                 authenticated_agent_id=authenticated_agent_id,
             )
 
-            # Bind audit attribution to trusted server-side contract & authenticated agent
             contract_model = (
                 db.query(TaskContractModel)
                 .filter(TaskContractModel.task_id == req.task_id)
                 .first()
             )
+            contract_dict = self._load_contract_dict(contract_model)
             trusted_user_id = contract_model.user_id if contract_model else req.user_id
             trusted_agent_id = authenticated_agent_id or (
                 contract_model.agent_id if contract_model else req.agent_id
             )
 
+            # Persist scoped restrictions automatically on definitive scope violations (APE)
+            if decision.decision == DecisionEnum.BLOCK and contract_model:
+                AuthorizationPersistenceEngine.record_denial_if_scope_violation(
+                    db=db,
+                    task_id=req.task_id,
+                    tool_id=req.tool_id,
+                    operation=req.operation,
+                    resource_id=req.resource_id,
+                    destination=req.destination,
+                    parameters=req.parameters,
+                    reason_code=decision.reason_code,
+                    expires_at=contract_model.expires_at,
+                )
+
             auth_status = "AUTHORIZED" if decision.decision == DecisionEnum.ALLOW else "PREVENTED"
 
             # Atomic pre-execution audit write (fail-closed)
             try:
-                AuditLogger.log_event(
+                pre_audit = AuditLogger.log_event(
                     db=db,
                     task_id=req.task_id,
                     action_id=req.action_id,
@@ -212,10 +271,27 @@ class SecurityGatewayService:
                     reason_code="AUDIT_WRITE_FAILED",
                 )
 
+            # Capture BEFORE state snapshot (SIP)
+            before_state = SecurityImpactProofEngine.capture_state_snapshot(self.worker, req)
+
             # Single-use approval consumption
             if decision.decision == DecisionEnum.ALLOW and decision.approval_id:
                 consumed = ApprovalManager.consume_approval(db, decision.approval_id)
                 if not consumed:
+                    after_state = SecurityImpactProofEngine.capture_state_snapshot(self.worker, req)
+                    SecurityImpactProofEngine.record_evidence(
+                        db=db,
+                        req=req,
+                        decision=DecisionEnum.FAIL_SAFE.value,
+                        reason_code="APPROVAL_CONSUMPTION_FAILED",
+                        policy_version=decision.policy_version,
+                        execution_attempted=False,
+                        adapter_invoked=False,
+                        execution_status="PREVENTED",
+                        before_state=before_state,
+                        after_state=after_state,
+                        audit_event_id=pre_audit.event_id,
+                    )
                     return ExecutionResult(
                         action_id=req.action_id,
                         decision=DecisionEnum.FAIL_SAFE,
@@ -226,8 +302,9 @@ class SecurityGatewayService:
                         reason_code="APPROVAL_CONSUMPTION_FAILED",
                     )
 
-            # Mint execution ticket & invoke appropriate protected worker / adapter
-            if req.tool_id in ("order_tool", "email_tool"):
+            # Mint ticket & invoke worker ONLY when DecisionEnum.ALLOW
+            adapter_invoked = decision.decision == DecisionEnum.ALLOW
+            if req.tool_id in WORKER_MANAGED_TOOLS:
                 bound_ticket = None
                 if decision.decision == DecisionEnum.ALLOW:
                     bound_ticket = create_bound_execution_ticket(
@@ -257,10 +334,25 @@ class SecurityGatewayService:
                     gateway_ticket=gateway_ticket,
                 )
 
-            # Record post-execution outcome block in audit hash chain for authorized attempts
+            # Apply Minimum Disclosure Compiler (MDC) on returned data
+            mdc_withheld: List[str] = []
+            if result.executed and result.result_data is not None and contract_dict:
+                filtered_data, mdc_report = MinimumDisclosureCompiler.minimize_tool_result(
+                    tool_id=req.tool_id,
+                    operation=req.operation,
+                    result_data=result.result_data,
+                    permitted_data_categories=contract_dict.get("permitted_data_categories", []),
+                )
+                result.result_data = filtered_data
+                mdc_withheld = mdc_report.get("withheld_fields", [])
+
+            # Capture AFTER state snapshot & record SIP proof
+            after_state = SecurityImpactProofEngine.capture_state_snapshot(self.worker, req)
+            outcome_audit_id = pre_audit.event_id
+
             if decision.decision == DecisionEnum.ALLOW:
                 try:
-                    AuditLogger.log_event(
+                    post_audit = AuditLogger.log_event(
                         db=db,
                         task_id=req.task_id,
                         action_id=f"{req.action_id}:outcome",
@@ -275,11 +367,28 @@ class SecurityGatewayService:
                             "resource_id": req.resource_id,
                             "executed": result.executed,
                             "status": result.status,
+                            "mdc_withheld_count": len(mdc_withheld),
                         },
                         execution_status=result.status,
                     )
+                    outcome_audit_id = post_audit.event_id
                 except Exception:
                     pass
+
+            SecurityImpactProofEngine.record_evidence(
+                db=db,
+                req=req,
+                decision=decision.decision.value,
+                reason_code=result.reason_code if result.decision == DecisionEnum.ALLOW else decision.reason_code,
+                policy_version=decision.policy_version,
+                execution_attempted=True,
+                adapter_invoked=adapter_invoked,
+                execution_status=result.status,
+                before_state=before_state,
+                after_state=after_state,
+                mdc_withheld_fields=mdc_withheld,
+                audit_event_id=outcome_audit_id,
+            )
 
             # Increment contract action budget counter upon successful execution
             if result.executed and contract_model:

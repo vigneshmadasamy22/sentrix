@@ -5,46 +5,56 @@ from app.security.crypto import sha256_hash
 DEFAULT_REGISTERED_TOOLS = {
     "file_tool": {
         "tool_id": "file_tool",
-        "name": "Secure File Manager",
-        "version": "1.0.0",
-        "permitted_operations": ["read_file", "write_file", "list_directory"],
+        "name": "Protected Files Workspace",
+        "version": "2.0.0",
+        "permitted_operations": [
+            "list_project_files",
+            "read_document",
+            "write_report",
+            "read_file",
+            "write_file",
+            "list_directory",
+        ],
         "required_auth_level": "STANDARD",
         "manifest": {
-            "description": "Reads and writes files within the sandbox filesystem workspace.",
-            "parameters": {"path": "string", "mode": "string"}
+            "description": "Lists, reads, and writes approved documents and reports strictly inside the sandbox root.",
+            "parameters": {"path": "string", "content": "string", "subdir": "string"}
         }
     },
     "email_tool": {
         "tool_id": "email_tool",
-        "name": "Enterprise Email Client",
-        "version": "1.1.0",
+        "name": "Enterprise Email Workspace",
+        "version": "2.0.0",
         "permitted_operations": [
-            "draft_email",
-            "send_email",
+            "list_emails",
+            "read_email",
             "create_email_draft",
             "list_email_drafts",
             "get_email_draft",
+            "draft_email",
+            "send_email",
         ],
         "required_auth_level": "ELEVATED",
         "manifest": {
-            "description": "Manages local email drafts and policy-enforced outbound boundaries.",
-            "parameters": {"to": "string", "subject": "string", "body": "string", "draft_id": "string"}
+            "description": "Manages inbox messages, local email drafts, and policy-enforced sandbox deliveries.",
+            "parameters": {"to": "string", "subject": "string", "body": "string", "draft_id": "string", "message_id": "string"}
         }
     },
     "order_tool": {
         "tool_id": "order_tool",
-        "name": "Order Management Service",
-        "version": "1.0.0",
+        "name": "Business Database (Orders & Customers)",
+        "version": "2.0.0",
         "permitted_operations": [
             "get_order",
             "list_orders",
+            "get_customer",
             "update_order_status",
             "update_refund_amount",
         ],
         "required_auth_level": "ELEVATED",
         "manifest": {
-            "description": "Reads and updates customer order statuses and refund amounts in the protected SQLite database.",
-            "parameters": {"order_id": "string", "new_status": "string", "refund_amount": "number"}
+            "description": "Reads and updates customer orders and refunds in the protected SQLite database.",
+            "parameters": {"order_id": "string", "customer_id": "string", "new_status": "string", "refund_amount": "number"}
         }
     },
     "db_tool": {
@@ -72,12 +82,18 @@ DEFAULT_REGISTERED_TOOLS = {
     "calendar_tool": {
         "tool_id": "calendar_tool",
         "name": "Enterprise Calendar Scheduler",
-        "version": "1.0.0",
-        "permitted_operations": ["create_event", "schedule_event", "list_events"],
+        "version": "2.0.0",
+        "permitted_operations": [
+            "list_events",
+            "create_event",
+            "update_event",
+            "cancel_event",
+            "schedule_event",
+        ],
         "required_auth_level": "STANDARD",
         "manifest": {
-            "description": "Schedules and manages internal calendar meetings and event notifications.",
-            "parameters": {"title": "string", "duration_mins": "integer"}
+            "description": "Lists, schedules, updates, and cancels events in the local calendar store.",
+            "parameters": {"event_id": "string", "title": "string", "start_time": "string", "end_time": "string"}
         }
     }
 }

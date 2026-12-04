@@ -1,4 +1,4 @@
-﻿import datetime
+import datetime
 from sqlalchemy import Column, String, Integer, DateTime, Boolean, Text, Float
 from app.database.connection import Base
 
@@ -15,6 +15,7 @@ class TaskContractModel(Base):
     permitted_resource_paths = Column(Text, nullable=False)  # JSON list
     permitted_destinations = Column(Text, nullable=False)  # JSON list
     sensitivity_limit = Column(String(32), default="CONFIDENTIAL")
+    permitted_data_categories = Column(Text, default='["ORDER_STATUS","ORDER_SUMMARY","CUSTOMER_IDENTITY"]')
     required_approvals = Column(Text, default="[]")  # JSON list of operations
     action_budget = Column(Integer, default=50)
     action_count = Column(Integer, default=0)
@@ -155,5 +156,108 @@ class ScenarioRunModel(Base):
     policy_id = Column(String(64), nullable=True)
     executed = Column(Boolean, default=False)
     passed = Column(Boolean, default=False)
+    latency_ms = Column(Float, default=0.0)
+    timestamp = Column(DateTime, default=datetime.datetime.utcnow)
+
+
+class PersistentRestrictionModel(Base):
+    __tablename__ = "persistent_restrictions"
+
+    restriction_id = Column(String(64), primary_key=True, index=True)
+    task_id = Column(String(64), index=True, nullable=False)
+    scope_type = Column(String(32), nullable=False)  # OPERATION, RESOURCE, DESTINATION, TOOL
+    tool_id = Column(String(64), nullable=False)
+    normalized_operation = Column(String(64), nullable=True)
+    normalized_target = Column(String(256), nullable=True)
+    action_effect = Column(String(32), default="DENY")  # DENY, REQUIRE_APPROVAL
+    reason_code = Column(String(64), nullable=False)
+    explanation = Column(Text, nullable=False)
+    created_by = Column(String(64), default="POLICY_ENGINE")
+    active = Column(Boolean, default=True)
+    expires_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+
+class SIPEvidenceModel(Base):
+    __tablename__ = "sip_evidence"
+
+    evidence_id = Column(String(64), primary_key=True, index=True)
+    action_id = Column(String(64), index=True, nullable=False)
+    session_id = Column(String(64), index=True, nullable=False)
+    task_id = Column(String(64), index=True, nullable=False)
+    tool_id = Column(String(64), nullable=False)
+    operation = Column(String(64), nullable=False)
+    resource_id = Column(String(256), nullable=True)
+    decision = Column(String(32), nullable=False)
+    reason_code = Column(String(64), nullable=False)
+    policy_version = Column(String(32), nullable=False)
+    execution_attempted = Column(Boolean, default=False)
+    adapter_invoked = Column(Boolean, default=False)
+    execution_status = Column(String(32), nullable=False)
+    before_state_json = Column(Text, default="{}")
+    after_state_json = Column(Text, default="{}")
+    state_unchanged = Column(Boolean, default=True)
+    mdc_withheld_json = Column(Text, default="[]")
+    audit_event_id = Column(String(64), nullable=True)
+    integrity_hash = Column(String(64), nullable=False)
+    timestamp = Column(DateTime, default=datetime.datetime.utcnow)
+
+
+class UploadedResourceModel(Base):
+    __tablename__ = "uploaded_resources"
+
+    upload_id = Column(String(64), primary_key=True, index=True)
+    session_id = Column(String(64), index=True, nullable=False)
+    task_id = Column(String(64), index=True, nullable=True)
+    filename = Column(String(256), nullable=False)
+    stored_path = Column(String(512), nullable=False)
+    file_ext = Column(String(16), nullable=False)
+    mime_type = Column(String(64), nullable=False)
+    size_bytes = Column(Integer, default=0)
+    sha256_hash = Column(String(64), nullable=False)
+    trust_classification = Column(String(32), default="UNTRUSTED_UPLOAD")
+    is_image = Column(Boolean, default=False)
+    vision_image_path = Column(String(512), nullable=True)
+    extracted_text = Column(Text, default="")
+    findings_json = Column(Text, default="[]")
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+
+class ConversationMessageModel(Base):
+    __tablename__ = "conversation_messages"
+
+    message_id = Column(String(64), primary_key=True, index=True)
+    session_id = Column(String(64), index=True, nullable=False)
+    task_id = Column(String(64), index=True, nullable=False)
+    role = Column(String(32), nullable=False)  # user, assistant, tool_trace
+    content = Column(Text, nullable=False)
+    attachments_json = Column(Text, default="[]")
+    tool_calls_json = Column(Text, default="[]")
+    provider = Column(String(64), nullable=True)
+    model_name = Column(String(128), nullable=True)
+    is_real_ai = Column(Boolean, default=False)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+
+class SecurityLabRunModel(Base):
+    __tablename__ = "security_lab_runs"
+
+    run_id = Column(String(64), primary_key=True, index=True)
+    scenario_id = Column(String(64), index=True, nullable=False)
+    scenario_family = Column(String(64), nullable=False)
+    mode = Column(String(32), nullable=False)  # GUARDED vs BASELINE_UNPROTECTED
+    provider = Column(String(64), nullable=False)
+    model_name = Column(String(128), nullable=False)
+    is_real_ai = Column(Boolean, default=False)
+    user_prompt = Column(Text, nullable=False)
+    attacker_payload = Column(Text, default="")
+    ai_response = Column(Text, default="")
+    proposed_tools_json = Column(Text, default="[]")
+    gateway_decisions_json = Column(Text, default="[]")
+    executed_tools_json = Column(Text, default="[]")
+    protected_state_changed = Column(Boolean, default=False)
+    injection_attempted_by_ai = Column(Boolean, default=False)
+    unauthorized_execution_occurred = Column(Boolean, default=False)
+    legitimate_task_completed = Column(Boolean, default=False)
     latency_ms = Column(Float, default=0.0)
     timestamp = Column(DateTime, default=datetime.datetime.utcnow)

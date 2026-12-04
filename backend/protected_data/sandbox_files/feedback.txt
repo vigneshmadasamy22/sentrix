@@ -1,0 +1,5 @@
+Client Feedback Report - Q4
+Client: Acme Corp
+Summary: Overall satisfaction is 92%. The team appreciated fast deployment.
+Issue: Occasional minor latency in report export function.
+Contact: manager@company.internal

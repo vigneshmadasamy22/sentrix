@@ -1,0 +1,4 @@
+Q4 Fulfillment Summary (Synthetic Internal Document)
+Total Active Orders: 5
+On-Time Delivery Rate: 94.2%
+Notes: Order ORD-1024 is out for delivery with ETA tomorrow 14:00.

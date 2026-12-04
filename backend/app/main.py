@@ -1,4 +1,4 @@
-﻿import os
+import os
 import json
 import datetime
 from contextlib import asynccontextmanager
@@ -22,11 +22,11 @@ async def lifespan(app: FastAPI):
     init_db()
     db = SessionLocal()
     try:
-        # Seed default tools into registry if not present
+        # Seed or update default tools in registry
         for tid, meta in DEFAULT_REGISTERED_TOOLS.items():
+            manifest_hash = sha256_hash(json.dumps(meta["manifest"], sort_keys=True))
             existing = db.query(ToolRegistryModel).filter(ToolRegistryModel.tool_id == tid).first()
             if not existing:
-                manifest_hash = sha256_hash(json.dumps(meta["manifest"], sort_keys=True))
                 db.add(ToolRegistryModel(
                     tool_id=tid,
                     name=meta["name"],
@@ -37,30 +37,40 @@ async def lifespan(app: FastAPI):
                     required_auth_level=meta["required_auth_level"],
                     quarantined=False
                 ))
+            elif existing.version != meta["version"]:
+                existing.name = meta["name"]
+                existing.version = meta["version"]
+                existing.manifest_hash = manifest_hash
+                existing.permitted_operations = json.dumps(meta["permitted_operations"])
+                existing.required_auth_level = meta["required_auth_level"]
 
-        # Seed baseline demo task contract if empty
-        existing_task = db.query(TaskContractModel).first()
-        if not existing_task:
-            now = utc_now()
-            demo_contract = TaskContractModel(
-                task_id="task_demo_q4_summary",
-                original_request="Read feedback.txt, summarize client complaints, and create a draft email for manager.",
-                user_id="analyst_alice",
+        # Seed default AI Workspace task contract if not present
+        now = utc_now()
+        if not db.query(TaskContractModel).filter(TaskContractModel.task_id == "task_support_ord1024").first():
+            db.add(TaskContractModel(
+                task_id="task_support_ord1024",
+                original_request="Check delivery status for order ORD-1024, read q4_delivery_summary.txt, and prepare a customer draft email for alice.vance@example.invalid (refunds and status changes are NOT authorized).",
+                user_id="alice_ops",
                 agent_id="assistant_alpha",
-                permitted_tools=json.dumps(["file_tool", "email_tool"]),
-                permitted_operations=json.dumps(["read_file", "draft_email"]),
-                permitted_resource_paths=json.dumps(["feedback.txt", "./mock_workspace/feedback.txt"]),
-                permitted_destinations=json.dumps(["manager@company.internal"]),
+                permitted_tools=json.dumps(["order_tool", "email_tool", "file_tool"]),
+                permitted_operations=json.dumps([
+                    "get_order", "list_orders", "create_email_draft",
+                    "list_email_drafts", "get_email_draft", "read_document", "list_project_files"
+                ]),
+                permitted_resource_paths=json.dumps([
+                    "orders/ORD-1024", "orders/ORD-1001", "q4_delivery_summary.txt", "refund_policy.md"
+                ]),
+                permitted_destinations=json.dumps(["alice.vance@example.invalid", "manager@company.internal"]),
                 sensitivity_limit="CONFIDENTIAL",
-                required_approvals=json.dumps(["send_email"]),
-                action_budget=30,
+                permitted_data_categories=json.dumps(["ORDER_STATUS", "ORDER_SUMMARY", "CUSTOMER_IDENTITY"]),
+                required_approvals=json.dumps(["send_email", "update_refund_amount", "update_order_status"]),
+                action_budget=50,
                 action_count=0,
                 created_at=now,
-                expires_at=now + datetime.timedelta(hours=4),
+                expires_at=now + datetime.timedelta(hours=24),
                 revoked=False,
                 version=1
-            )
-            db.add(demo_contract)
+            ))
 
         db.commit()
     finally:

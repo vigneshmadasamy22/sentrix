@@ -22,4 +22,15 @@ def get_db():
 
 def init_db():
     from app.database import models  # noqa
+    from sqlalchemy import text
     Base.metadata.create_all(bind=engine)
+    if DB_PATH.startswith("sqlite"):
+        with engine.begin() as conn:
+            cols = {row[1] for row in conn.execute(text("PRAGMA table_info(task_contracts)")).fetchall()}
+            if "permitted_data_categories" not in cols:
+                conn.execute(
+                    text(
+                        "ALTER TABLE task_contracts ADD COLUMN permitted_data_categories "
+                        "TEXT DEFAULT '[\"ORDER_STATUS\",\"ORDER_SUMMARY\",\"CUSTOMER_IDENTITY\"]'"
+                    )
+                )

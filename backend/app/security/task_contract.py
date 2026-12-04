@@ -66,6 +66,7 @@ class TaskContractCompiler:
             "permitted_resource_paths": permitted_paths,
             "permitted_destinations": permitted_dests,
             "sensitivity_limit": req.sensitivity_limit.value if hasattr(req.sensitivity_limit, 'value') else str(req.sensitivity_limit),
+            "permitted_data_categories": list(req.permitted_data_categories),
             "required_approvals": list(required_approvals),
             "action_budget": req.action_budget,
             "action_count": 0,

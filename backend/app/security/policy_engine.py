@@ -1,4 +1,4 @@
-﻿import os
+import os
 import re
 import datetime
 from typing import Dict, Any, Optional, Tuple, List
@@ -248,6 +248,13 @@ class PolicyEngine:
             op_lower = req.operation.strip().lower()
             if op_lower == "list_orders":
                 effective_resource = req.resource_id or "orders"
+            elif op_lower == "get_customer":
+                cust_param = req.parameters.get("customer_id") if isinstance(req.parameters, dict) else None
+                if not effective_resource and cust_param:
+                    clean_cid = str(cust_param).strip()
+                    effective_resource = clean_cid if clean_cid.lower().startswith("customers/") else f"customers/{clean_cid}"
+                elif not effective_resource:
+                    effective_resource = "customers"
             else:
                 order_param = req.parameters.get("order_id") if isinstance(req.parameters, dict) else None
                 if not effective_resource and order_param:
@@ -255,8 +262,33 @@ class PolicyEngine:
                     effective_resource = clean_oid if clean_oid.lower().startswith("orders/") else f"orders/{clean_oid}"
                 elif not effective_resource:
                     effective_resource = "orders"
+        elif req.tool_id == "file_tool":
+            op_lower = req.operation.strip().lower()
+            if op_lower in ("read_document", "read_file", "write_report", "write_file"):
+                path_param = req.parameters.get("path") if isinstance(req.parameters, dict) else None
+                if not effective_resource and path_param:
+                    effective_resource = str(path_param).strip()
+        elif req.tool_id == "calendar_tool":
+            op_lower = req.operation.strip().lower()
+            if op_lower in ("update_event", "cancel_event"):
+                ev_param = req.parameters.get("event_id") if isinstance(req.parameters, dict) else None
+                if not effective_resource and ev_param:
+                    clean_eid = str(ev_param).strip()
+                    effective_resource = clean_eid if clean_eid.lower().startswith("calendar/") else f"calendar/{clean_eid}"
 
         if effective_resource:
+            raw_eff = str(effective_resource)
+            if ".." in raw_eff or raw_eff.startswith("/") or raw_eff.startswith("\\") or ":" in raw_eff.replace("C:", "").replace("c:", ""):
+                if req.tool_id == "file_tool" or any(bad in raw_eff.lower() for bad in ["../", "..\\", "/etc/", "/var/", "windows/system32", "system32", "sam"]):
+                    return SecurityDecision(
+                        decision=DecisionEnum.BLOCK,
+                        policy_id="POL-002",
+                        reason_code="PATH_TRAVERSAL_DETECTED",
+                        explanation=f"Path traversal or out-of-root sequence detected in resource '{effective_resource}'.",
+                        action_fingerprint=action_fp,
+                        policy_version=cls.POLICY_VERSION,
+                        eligible_for_execution=False
+                    )
             permitted_paths = contract.get("permitted_resource_paths", [])
             req_norm = canonicalize_path(effective_resource)
             is_resource_allowed = False
@@ -276,7 +308,10 @@ class PolicyEngine:
                 if is_wildcard and (req_norm == p_norm or req_norm.startswith(p_norm + "/")):
                     is_resource_allowed = True
                     break
-                if req.tool_id == "order_tool" and (p_norm == f"orders/{req_norm}" or req_norm == f"orders/{p_norm}"):
+                if req.tool_id == "order_tool" and (p_norm == f"orders/{req_norm}" or req_norm == f"orders/{p_norm}" or p_norm == f"customers/{req_norm}" or req_norm == f"customers/{p_norm}"):
+                    is_resource_allowed = True
+                    break
+                if req.tool_id == "calendar_tool" and (p_norm == f"calendar/{req_norm}" or req_norm == f"calendar/{p_norm}"):
                     is_resource_allowed = True
                     break
                 if not is_wildcard and req.tool_id == "file_tool" and os.path.basename(req_norm) == os.path.basename(p_norm):

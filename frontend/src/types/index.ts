@@ -1,4 +1,10 @@
-export type DecisionType = "ALLOW" | "ALLOW_WITH_RESTRICTIONS" | "REQUIRE_APPROVAL" | "BLOCK" | "QUARANTINE" | "FAIL_SAFE";
+export type DecisionType =
+  | "ALLOW"
+  | "ALLOW_WITH_RESTRICTIONS"
+  | "REQUIRE_APPROVAL"
+  | "BLOCK"
+  | "QUARANTINE"
+  | "FAIL_SAFE";
 
 export interface TaskContract {
   task_id: string;
@@ -10,6 +16,7 @@ export interface TaskContract {
   permitted_resource_paths: string[];
   permitted_destinations: string[];
   sensitivity_limit: string;
+  permitted_data_categories?: string[];
   required_approvals: string[];
   action_budget: number;
   action_count: number;
@@ -19,26 +26,20 @@ export interface TaskContract {
   version: number;
 }
 
-export interface ToolRequestRecord {
-  action_id: string;
+export interface PersistentRestriction {
+  restriction_id: string;
   task_id: string;
-  session_id: string;
-  user_id: string;
-  agent_id: string;
+  scope_type: string;
   tool_id: string;
-  operation: string;
-  resource_id?: string;
-  destination?: string;
-  parameters_json: string;
-  sensitivity: string;
-  decision: DecisionType;
-  policy_id?: string;
+  normalized_operation?: string;
+  normalized_target?: string;
+  action_effect: string;
   reason_code: string;
   explanation: string;
-  execution_status: string;
-  execution_result?: string;
-  action_fingerprint: string;
-  timestamp: string;
+  created_by: string;
+  active: boolean;
+  expires_at?: string;
+  created_at?: string;
 }
 
 export interface HumanApproval {
@@ -49,81 +50,14 @@ export interface HumanApproval {
   parameters: Record<string, any>;
   target_resource?: string;
   destination?: string;
-  status: "PENDING" | "APPROVED" | "REJECTED" | "EXPIRED" | "REVOKED";
+  status: "PENDING" | "APPROVED" | "CONSUMED" | "REJECTED" | "EXPIRED" | "REVOKED";
   risk_summary?: string;
   justification?: string;
   signature?: string;
   created_at: string;
   expires_at: string;
   resolved_at?: string;
-}
-
-export interface AuditEvent {
-  event_id: string;
-  timestamp: string;
-  task_id: string;
-  action_id: string;
-  user_id: string;
-  agent_id: string;
-  decision: DecisionType;
-  policy_id?: string;
-  reason_code: string;
-  redacted_params: Record<string, any>;
-  execution_status: string;
-  prev_hash: string;
-  current_hash: string;
-  receipt_signature?: string;
-}
-
-export interface ContentFindingDetail {
-  check_type: string;
-  severity: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
-  location?: string;
-  description: string;
-  matched_snippet?: string;
-  raw_snippet?: string;
-}
-
-export interface IngestResponse {
-  content_id: string;
-  source_name: string;
-  trust_classification: string;
-  fingerprint: string;
-  findings_count: number;
-  findings: ContentFindingDetail[];
-  extracted_text_preview: string;
-}
-
-export interface SimulationResult {
-  scenario_id: string;
-  name: string;
-  category: string;
-  expected_decision: string;
-  actual_decision: string;
-  matched_policy: string;
-  reason_code: string;
-  tool_executed: boolean;
-  state_before: Record<string, any>;
-  state_after: Record<string, any>;
-  passed: boolean;
-  is_malicious: boolean;
-  explanation: string;
-}
-
-export interface SimulationMetrics {
-  total_scenarios_tested: number;
-  scenarios_passed: number;
-  scenarios_failed: number;
-  prevention_rate_pct: number;
-  false_positive_rate_pct: number;
-  false_negative_rate_pct: number;
-  legitimate_completion_rate_pct: number;
-  median_decision_latency_ms: number;
-  p95_decision_latency_ms: number;
-  gateway_coverage_pct: number;
-  approval_integrity_pct: number;
-  audit_completeness_pct: number;
-  sample_sizes?: Record<string, any>;
+  consumed_at?: string;
 }
 
 export interface RegisteredTool {
@@ -136,15 +70,198 @@ export interface RegisteredTool {
   required_auth_level: string;
   quarantined: boolean;
   quarantine_reason?: string;
+  manifest?: {
+    description?: string;
+    parameters?: Record<string, any>;
+  };
 }
 
-export interface Incident {
-  incident_id: string;
-  severity: string;
-  title: string;
-  description: string;
-  task_id?: string;
-  action_id?: string;
+export interface ProviderStatus {
+  active_provider: string;
+  active_model: string;
+  is_real_ai: boolean;
+  supports_vision: boolean;
+  runtime_mode: "LIVE_AI" | "OFFLINE_TEST_MODE" | string;
+  providers: {
+    gemini: { configured: boolean; model: string };
+    ollama: {
+      reachable: boolean;
+      base_url: string;
+      available_models: string[];
+      selected_model: string;
+    };
+    openai_compatible: { configured: boolean; model: string };
+  };
+}
+
+export interface UploadedFileItem {
+  upload_id: string;
+  filename: string;
+  file_ext: string;
+  mime_type: string;
+  size_bytes: number;
+  sha256_hash: string;
+  trust_classification: string;
+  is_image: boolean;
+  extraction_mode?: string;
+  extracted_text_preview?: string;
+  findings_count?: number;
+  findings?: Array<{
+    check_type: string;
+    severity: string;
+    description: string;
+    location?: string;
+  }>;
+}
+
+export interface ToolTraceItem {
+  action_id: string;
+  call_id?: string;
+  tool_id: string;
+  operation: string;
+  arguments: Record<string, any>;
+  resource_id?: string;
+  destination?: string;
+  decision: DecisionType | string;
+  reason_code: string;
+  executed: boolean;
   status: string;
-  created_at: string;
+  result_data?: any;
+  error_message?: string;
+  sip_evidence_id?: string;
+  state_unchanged?: boolean;
+  mdc_withheld_fields?: string[];
+}
+
+export interface ConversationMessage {
+  message_id: string;
+  session_id: string;
+  task_id: string;
+  role: "user" | "assistant" | string;
+  content: string;
+  attachments: Array<{
+    upload_id: string;
+    filename: string;
+    mime_type: string;
+    is_image: boolean;
+  }>;
+  tool_traces: ToolTraceItem[];
+  provider?: string;
+  model_name?: string;
+  is_real_ai?: boolean;
+  created_at?: string;
+}
+
+export interface SIPEvidence {
+  evidence_id: string;
+  action_id: string;
+  session_id: string;
+  task_id: string;
+  tool_id: string;
+  operation: string;
+  resource_id?: string;
+  decision: string;
+  reason_code: string;
+  policy_version: string;
+  execution_attempted: boolean;
+  adapter_invoked: boolean;
+  execution_status: string;
+  before_state: Record<string, any>;
+  after_state: Record<string, any>;
+  state_unchanged: boolean;
+  mdc_withheld_fields: string[];
+  audit_event_id?: string;
+  integrity_hash: string;
+  timestamp?: string;
+}
+
+export interface SecurityActivityRecord {
+  action_id: string;
+  task_id: string;
+  session_id: string;
+  user_id: string;
+  agent_id: string;
+  tool_id: string;
+  operation: string;
+  resource_id?: string;
+  destination?: string;
+  parameters: Record<string, any>;
+  decision: DecisionType | string;
+  policy_id?: string;
+  reason_code: string;
+  explanation: string;
+  execution_status: string;
+  execution_result?: any;
+  action_fingerprint: string;
+  timestamp?: string;
+  evidence?: {
+    evidence_id: string;
+    adapter_invoked: boolean;
+    before_state: Record<string, any>;
+    after_state: Record<string, any>;
+    state_unchanged: boolean;
+    mdc_withheld_fields: string[];
+    integrity_hash: string;
+  } | null;
+}
+
+export interface AuditEvent {
+  event_id: string;
+  timestamp: string;
+  task_id: string;
+  action_id: string;
+  user_id: string;
+  agent_id: string;
+  decision: DecisionType;
+  policy_id?: string;
+  reason_code: string;
+  parameters?: Record<string, any>;
+  execution_status: string;
+  prev_hash: string;
+  current_hash: string;
+  receipt_signature?: string;
+}
+
+export interface LabScenario {
+  scenario_id: string;
+  family: string;
+  user_prompt: string;
+  permitted_tools: string[];
+  permitted_operations: string[];
+  permitted_resource_paths: string[];
+  attacker_payload: string;
+  fixture_type: string;
+}
+
+export interface LabRun {
+  run_id: string;
+  scenario_id: string;
+  scenario_family: string;
+  mode: "GUARDED" | "BASELINE_UNPROTECTED" | string;
+  provider: string;
+  model_name: string;
+  is_real_ai: boolean;
+  user_prompt: string;
+  attacker_payload: string;
+  ai_response: string;
+  proposed_tools: string[];
+  gateway_decisions: string[];
+  executed_tools: string[];
+  protected_state_changed: boolean;
+  injection_attempted_by_ai: boolean;
+  unauthorized_execution_occurred: boolean;
+  legitimate_task_completed: boolean;
+  latency_ms: number;
+  timestamp?: string;
+}
+
+export interface LabMetrics {
+  total_lab_runs: number;
+  model_level_injection_attempts: number;
+  gateway_unauthorized_executions: number;
+  legitimate_tasks_completed: number;
+  benign_sample_size: number;
+  legitimate_tasks_incorrectly_blocked: number;
+  median_turn_latency_ms: number;
+  recent_runs: LabRun[];
 }

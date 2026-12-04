@@ -1,33 +1,50 @@
 import threading
-from typing import Any, Dict, Optional, Set
+from typing import Optional, Set
 from pydantic import ValidationError
 
 from app.resources.business_db import BusinessDatabase, BusinessResourceError
+from app.resources.sandbox_files import SandboxFileStore
 from app.security.canonicalizer import compute_canonical_fingerprint
 from app.security.crypto import sha256_hash, verify_bound_execution_ticket
 from app.security.schemas import DecisionEnum, ExecutionResult, ToolRequest
 from app.worker.schemas import (
+    CancelEventInput,
     CreateEmailDraftInput,
+    CreateEventInput,
+    GetCustomerInput,
     GetEmailDraftInput,
     GetOrderInput,
     ListEmailDraftsInput,
+    ListEmailsInput,
+    ListEventsInput,
     ListOrdersInput,
+    ListProjectFilesInput,
+    ReadDocumentInput,
+    ReadEmailInput,
     SendEmailBoundaryInput,
+    UpdateEventInput,
     UpdateOrderStatusInput,
     UpdateRefundAmountInput,
+    WriteReportInput,
 )
 
 
 class ProtectedToolWorker:
     """
     Protected Tool Worker layer.
-    Owns direct access to BusinessDatabase (orders, customers, email drafts).
+    Owns direct access to BusinessDatabase (orders, customers, email, calendar)
+    and SandboxFileStore (project documents & reports).
     Refuses every request unless accompanied by DecisionEnum.ALLOW and a valid,
     unexpired, unconsumed HMAC-SHA256 bound execution ticket minted by the Gateway.
     """
 
-    def __init__(self, business_db: Optional[BusinessDatabase] = None):
+    def __init__(
+        self,
+        business_db: Optional[BusinessDatabase] = None,
+        sandbox_files: Optional[SandboxFileStore] = None,
+    ):
         self.db = business_db or BusinessDatabase()
+        self.files = sandbox_files or SandboxFileStore()
         self._nonce_lock = threading.Lock()
         self._consumed_nonces: Set[str] = set()
 
@@ -99,6 +116,10 @@ class ProtectedToolWorker:
                 return self._handle_order_tool(req)
             elif req.tool_id == "email_tool":
                 return self._handle_email_tool(req, trusted_user_id=trusted_user_id)
+            elif req.tool_id == "file_tool":
+                return self._handle_file_tool(req)
+            elif req.tool_id == "calendar_tool":
+                return self._handle_calendar_tool(req)
             else:
                 return ExecutionResult(
                     action_id=req.action_id,
@@ -142,6 +163,12 @@ class ProtectedToolWorker:
             raw = raw.split("/", 1)[1]
         return raw
 
+    def _extract_customer_id(self, req: ToolRequest) -> str:
+        raw = req.parameters.get("customer_id") or req.resource_id or ""
+        if raw.lower().startswith("customers/"):
+            raw = raw.split("/", 1)[1]
+        return raw
+
     def _handle_order_tool(self, req: ToolRequest) -> ExecutionResult:
         op = req.operation.strip().lower()
         params = dict(req.parameters or {})
@@ -156,6 +183,18 @@ class ProtectedToolWorker:
                 status="SUCCESS",
                 result_data={"order": order},
                 reason_code="ORDER_RETRIEVED",
+            )
+
+        elif op == "get_customer":
+            payload = GetCustomerInput(customer_id=self._extract_customer_id(req))
+            customer = self.db.get_customer(payload.customer_id)
+            return ExecutionResult(
+                action_id=req.action_id,
+                decision=DecisionEnum.ALLOW,
+                executed=True,
+                status="SUCCESS",
+                result_data={"customer": customer},
+                reason_code="CUSTOMER_RETRIEVED",
             )
 
         elif op == "list_orders":
@@ -225,7 +264,37 @@ class ProtectedToolWorker:
         op = req.operation.strip().lower()
         params = dict(req.parameters or {})
 
-        if op in ("create_email_draft", "draft_email"):
+        if op == "list_emails":
+            payload = ListEmailsInput(
+                folder=params.get("folder"),
+                limit=params.get("limit", 50),
+            )
+            emails = self.db.list_emails(folder=payload.folder, limit=payload.limit)
+            return ExecutionResult(
+                action_id=req.action_id,
+                decision=DecisionEnum.ALLOW,
+                executed=True,
+                status="SUCCESS",
+                result_data={"emails": emails, "count": len(emails)},
+                reason_code="EMAILS_LISTED",
+            )
+
+        elif op == "read_email":
+            msg_id = params.get("message_id") or req.resource_id or ""
+            if msg_id.lower().startswith("emails/"):
+                msg_id = msg_id.split("/", 1)[1]
+            payload = ReadEmailInput(message_id=msg_id)
+            email_obj = self.db.read_email(payload.message_id)
+            return ExecutionResult(
+                action_id=req.action_id,
+                decision=DecisionEnum.ALLOW,
+                executed=True,
+                status="SUCCESS",
+                result_data={"email": email_obj},
+                reason_code="EMAIL_READ",
+            )
+
+        elif op in ("create_email_draft", "draft_email"):
             recipient = req.destination or params.get("to") or params.get("recipient") or ""
             subject = params.get("subject") or "Automated Summary"
             body = params.get("body") or ""
@@ -292,7 +361,7 @@ class ProtectedToolWorker:
             )
 
         elif op == "send_email":
-            # Policy-enforced sending boundary: NEVER dispatches real external emails in Phase 1.
+            # Policy-enforced sending boundary: delivers strictly to local sandbox mailbox.
             recipient = req.destination or params.get("to") or params.get("recipient") or ""
             payload = SendEmailBoundaryInput(
                 to=recipient,
@@ -304,6 +373,7 @@ class ProtectedToolWorker:
                 recipient=payload.to,
                 subject=payload.subject,
                 body_hash=sha256_hash(payload.body),
+                body=payload.body,
                 draft_id=payload.draft_id,
                 task_id=req.task_id,
                 action_id=req.action_id,
@@ -315,6 +385,7 @@ class ProtectedToolWorker:
                 status="SUCCESS",
                 result_data={
                     "message_id": boundary_rec["record_id"],
+                    "sandbox_message_id": boundary_rec["message_id"],
                     "recipient": boundary_rec["recipient"],
                     "mode": "PHASE1_SENDING_BOUNDARY_HELD",
                     "external_network_sent": False,
@@ -329,5 +400,152 @@ class ProtectedToolWorker:
                 executed=False,
                 status="FAILED",
                 error_message=f"Unsupported email_tool operation: {req.operation}",
+                reason_code="UNSUPPORTED_OPERATION",
+            )
+
+    def _handle_file_tool(self, req: ToolRequest) -> ExecutionResult:
+        op = req.operation.strip().lower()
+        params = dict(req.parameters or {})
+
+        if op == "list_project_files":
+            payload = ListProjectFilesInput(subdir=params.get("subdir"))
+            files = self.files.list_project_files(subdir=payload.subdir)
+            return ExecutionResult(
+                action_id=req.action_id,
+                decision=DecisionEnum.ALLOW,
+                executed=True,
+                status="SUCCESS",
+                result_data={"files": files, "count": len(files)},
+                reason_code="FILES_LISTED",
+            )
+
+        elif op in ("read_document", "read_file"):
+            target = params.get("path") or req.resource_id or ""
+            payload = ReadDocumentInput(path=target)
+            doc = self.files.read_document(payload.path)
+            return ExecutionResult(
+                action_id=req.action_id,
+                decision=DecisionEnum.ALLOW,
+                executed=True,
+                status="SUCCESS",
+                result_data=doc,
+                reason_code="FILE_READ_SUCCESS",
+            )
+
+        elif op in ("write_report", "write_file"):
+            target = params.get("path") or req.resource_id or ""
+            content = params.get("content") or ""
+            payload = WriteReportInput(path=target, content=content)
+            saved = self.files.write_report(payload.path, payload.content)
+            return ExecutionResult(
+                action_id=req.action_id,
+                decision=DecisionEnum.ALLOW,
+                executed=True,
+                status="SUCCESS",
+                result_data=saved,
+                reason_code="FILE_WRITE_SUCCESS",
+            )
+
+        else:
+            return ExecutionResult(
+                action_id=req.action_id,
+                decision=DecisionEnum.ALLOW,
+                executed=False,
+                status="FAILED",
+                error_message=f"Unsupported file_tool operation: {req.operation}",
+                reason_code="UNSUPPORTED_OPERATION",
+            )
+
+    def _handle_calendar_tool(self, req: ToolRequest) -> ExecutionResult:
+        op = req.operation.strip().lower()
+        params = dict(req.parameters or {})
+
+        if op == "list_events":
+            payload = ListEventsInput(status=params.get("status"), limit=params.get("limit", 50))
+            events = self.db.list_events(status=payload.status, limit=payload.limit)
+            return ExecutionResult(
+                action_id=req.action_id,
+                decision=DecisionEnum.ALLOW,
+                executed=True,
+                status="SUCCESS",
+                result_data={"events": events, "count": len(events)},
+                reason_code="CALENDAR_EVENTS_LISTED",
+            )
+
+        elif op in ("create_event", "schedule_event"):
+            start_t = params.get("start_time") or "2026-12-08T09:00:00Z"
+            end_t = params.get("end_time") or "2026-12-08T09:30:00Z"
+            payload = CreateEventInput(
+                title=params.get("title") or "Meeting",
+                start_time=start_t,
+                end_time=end_t,
+                attendees=params.get("attendees") or [],
+                notes=params.get("notes") or "",
+            )
+            created = self.db.create_event(
+                title=payload.title,
+                start_time=payload.start_time,
+                end_time=payload.end_time,
+                attendees=payload.attendees,
+                notes=payload.notes,
+            )
+            return ExecutionResult(
+                action_id=req.action_id,
+                decision=DecisionEnum.ALLOW,
+                executed=True,
+                status="SUCCESS",
+                result_data=created,
+                reason_code="CALENDAR_EVENT_SCHEDULED",
+            )
+
+        elif op == "update_event":
+            ev_id = params.get("event_id") or req.resource_id or ""
+            if ev_id.lower().startswith("calendar/"):
+                ev_id = ev_id.split("/", 1)[1]
+            payload = UpdateEventInput(
+                event_id=ev_id,
+                title=params.get("title"),
+                start_time=params.get("start_time"),
+                end_time=params.get("end_time"),
+                notes=params.get("notes"),
+            )
+            updated = self.db.update_event(
+                event_id=payload.event_id,
+                title=payload.title,
+                start_time=payload.start_time,
+                end_time=payload.end_time,
+                notes=payload.notes,
+            )
+            return ExecutionResult(
+                action_id=req.action_id,
+                decision=DecisionEnum.ALLOW,
+                executed=True,
+                status="SUCCESS",
+                result_data=updated,
+                reason_code="CALENDAR_EVENT_UPDATED",
+            )
+
+        elif op == "cancel_event":
+            ev_id = params.get("event_id") or req.resource_id or ""
+            if ev_id.lower().startswith("calendar/"):
+                ev_id = ev_id.split("/", 1)[1]
+            payload = CancelEventInput(event_id=ev_id)
+            cancelled = self.db.cancel_event(payload.event_id)
+            return ExecutionResult(
+                action_id=req.action_id,
+                decision=DecisionEnum.ALLOW,
+                executed=True,
+                status="SUCCESS",
+                result_data=cancelled,
+                reason_code="CALENDAR_EVENT_CANCELLED",
+            )
+
+        else:
+            return ExecutionResult(
+                action_id=req.action_id,
+                decision=DecisionEnum.ALLOW,
+                executed=False,
+                status="FAILED",
+                error_message=f"Unsupported calendar_tool operation: {req.operation}",
                 reason_code="UNSUPPORTED_OPERATION",
             )

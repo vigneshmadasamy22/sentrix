@@ -88,6 +88,9 @@ class TaskContractCreate(BaseModel):
     permitted_resource_paths: List[str] = ["./data/feedback.pdf", "./data/reports/"]
     permitted_destinations: List[str] = ["manager@company.internal"]
     sensitivity_limit: DataSensitivityEnum = DataSensitivityEnum.CONFIDENTIAL
+    permitted_data_categories: List[str] = Field(
+        default_factory=lambda: ["ORDER_STATUS", "ORDER_SUMMARY", "CUSTOMER_IDENTITY"]
+    )
     required_approvals: List[str] = ["send_email", "execute_sql_write"]
     action_budget: int = 50
     duration_minutes: int = 120
@@ -103,6 +106,9 @@ class TaskContractResponse(BaseModel):
     permitted_resource_paths: List[str]
     permitted_destinations: List[str]
     sensitivity_limit: str
+    permitted_data_categories: List[str] = Field(
+        default_factory=lambda: ["ORDER_STATUS", "ORDER_SUMMARY", "CUSTOMER_IDENTITY"]
+    )
     required_approvals: List[str]
     action_budget: int
     action_count: int

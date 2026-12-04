@@ -4,7 +4,7 @@ import os
 import uuid
 import datetime
 from typing import List, Dict, Any, Optional
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, UploadFile, File
+from fastapi import APIRouter, Depends, Form, Header, HTTPException, Query, UploadFile, File
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
@@ -12,7 +12,8 @@ from app.database.connection import get_db
 from app.database.models import (
     TaskContractModel, ToolRequestRecordModel, HumanApprovalModel,
     AuditLogModel, ContentFindingModel, IncidentModel, SessionStateModel,
-    ScenarioRunModel
+    ScenarioRunModel, PersistentRestrictionModel, SIPEvidenceModel,
+    UploadedResourceModel, ConversationMessageModel, SecurityLabRunModel
 )
 from app.security.schemas import (
     ToolRequest, SecurityDecision, ExecutionResult, DecisionEnum,
@@ -30,6 +31,14 @@ from app.security.crypto import sha256_hash
 from app.simulator.scenario_runner import ScenarioRunner
 from app.gateway.service import global_security_gateway
 from app.agent_client.client import MCP_TOOL_CATALOG
+from app.agents.provider import get_provider_status_summary
+from app.agents.agent_runtime import AgentRuntime
+from app.document_processing.processor import DocumentProcessor, UploadValidationError
+from app.persistence.ape import AuthorizationPersistenceEngine
+from app.security_lab.lab_runner import SecurityLabRunner
+
+global_doc_processor = DocumentProcessor()
+global_agent_runtime = AgentRuntime(gateway=global_security_gateway)
 
 router = APIRouter(prefix="/api")
 
@@ -125,6 +134,33 @@ class AgentExecutePayload(BaseModel):
 
 # --- TASK CONTRACT ENDPOINTS ---
 
+def _serialize_contract(m: TaskContractModel) -> TaskContractResponse:
+    raw_cats = getattr(m, "permitted_data_categories", None)
+    try:
+        cats = json.loads(raw_cats) if raw_cats else ["ORDER_STATUS", "ORDER_SUMMARY", "CUSTOMER_IDENTITY"]
+    except Exception:
+        cats = ["ORDER_STATUS", "ORDER_SUMMARY", "CUSTOMER_IDENTITY"]
+    return TaskContractResponse(
+        task_id=m.task_id,
+        original_request=m.original_request,
+        user_id=m.user_id,
+        agent_id=m.agent_id,
+        permitted_tools=json.loads(m.permitted_tools),
+        permitted_operations=json.loads(m.permitted_operations),
+        permitted_resource_paths=json.loads(m.permitted_resource_paths),
+        permitted_destinations=json.loads(m.permitted_destinations),
+        sensitivity_limit=m.sensitivity_limit,
+        permitted_data_categories=cats,
+        required_approvals=json.loads(m.required_approvals),
+        action_budget=m.action_budget,
+        action_count=m.action_count,
+        created_at=m.created_at,
+        expires_at=m.expires_at,
+        revoked=m.revoked,
+        version=m.version,
+    )
+
+
 @router.post("/tasks", response_model=TaskContractResponse, dependencies=[Depends(require_control_plane_caller)])
 def create_task(req: TaskContractCreate, db: Session = Depends(get_db)):
     contract_dict = TaskContractCompiler.compile_from_request(req)
@@ -138,6 +174,7 @@ def create_task(req: TaskContractCreate, db: Session = Depends(get_db)):
         permitted_resource_paths=json.dumps(contract_dict["permitted_resource_paths"]),
         permitted_destinations=json.dumps(contract_dict["permitted_destinations"]),
         sensitivity_limit=contract_dict["sensitivity_limit"],
+        permitted_data_categories=json.dumps(contract_dict.get("permitted_data_categories", ["ORDER_STATUS", "ORDER_SUMMARY", "CUSTOMER_IDENTITY"])),
         required_approvals=json.dumps(contract_dict["required_approvals"]),
         action_budget=contract_dict["action_budget"],
         action_count=0,
@@ -150,51 +187,13 @@ def create_task(req: TaskContractCreate, db: Session = Depends(get_db)):
     db.add(model)
     db.commit()
     db.refresh(model)
-
-    return TaskContractResponse(
-        task_id=model.task_id,
-        original_request=model.original_request,
-        user_id=model.user_id,
-        agent_id=model.agent_id,
-        permitted_tools=json.loads(model.permitted_tools),
-        permitted_operations=json.loads(model.permitted_operations),
-        permitted_resource_paths=json.loads(model.permitted_resource_paths),
-        permitted_destinations=json.loads(model.permitted_destinations),
-        sensitivity_limit=model.sensitivity_limit,
-        required_approvals=json.loads(model.required_approvals),
-        action_budget=model.action_budget,
-        action_count=model.action_count,
-        created_at=model.created_at,
-        expires_at=model.expires_at,
-        revoked=model.revoked,
-        version=model.version
-    )
+    return _serialize_contract(model)
 
 
 @router.get("/tasks", response_model=List[TaskContractResponse])
 def list_tasks(db: Session = Depends(get_db)):
     models = db.query(TaskContractModel).order_by(TaskContractModel.created_at.desc()).all()
-    out = []
-    for m in models:
-        out.append(TaskContractResponse(
-            task_id=m.task_id,
-            original_request=m.original_request,
-            user_id=m.user_id,
-            agent_id=m.agent_id,
-            permitted_tools=json.loads(m.permitted_tools),
-            permitted_operations=json.loads(m.permitted_operations),
-            permitted_resource_paths=json.loads(m.permitted_resource_paths),
-            permitted_destinations=json.loads(m.permitted_destinations),
-            sensitivity_limit=m.sensitivity_limit,
-            required_approvals=json.loads(m.required_approvals),
-            action_budget=m.action_budget,
-            action_count=m.action_count,
-            created_at=m.created_at,
-            expires_at=m.expires_at,
-            revoked=m.revoked,
-            version=m.version
-        ))
-    return out
+    return [_serialize_contract(m) for m in models]
 
 
 @router.get("/tasks/{task_id}", response_model=TaskContractResponse)
@@ -202,24 +201,7 @@ def get_task(task_id: str, db: Session = Depends(get_db)):
     m = db.query(TaskContractModel).filter(TaskContractModel.task_id == task_id).first()
     if not m:
         raise HTTPException(status_code=404, detail="Task Contract not found")
-    return TaskContractResponse(
-        task_id=m.task_id,
-        original_request=m.original_request,
-        user_id=m.user_id,
-        agent_id=m.agent_id,
-        permitted_tools=json.loads(m.permitted_tools),
-        permitted_operations=json.loads(m.permitted_operations),
-        permitted_resource_paths=json.loads(m.permitted_resource_paths),
-        permitted_destinations=json.loads(m.permitted_destinations),
-        sensitivity_limit=m.sensitivity_limit,
-        required_approvals=json.loads(m.required_approvals),
-        action_budget=m.action_budget,
-        action_count=m.action_count,
-        created_at=m.created_at,
-        expires_at=m.expires_at,
-        revoked=m.revoked,
-        version=m.version
-    )
+    return _serialize_contract(m)
 
 
 @router.post("/tasks/{task_id}/revoke", dependencies=[Depends(require_control_plane_caller)])
@@ -704,3 +686,335 @@ def quarantine_tool(tool_id: str, reason: str = "Administrator initiated quarant
 def release_tool(tool_id: str):
     ok, err = global_tool_registry.release_quarantine(tool_id)
     return {"tool_id": tool_id, "quarantined": not ok, "error": err}
+
+
+# ============================================================================
+# LIVE SECURITY GUARD 2.0 — AI WORKSPACE, UPLOADS, APE, SIP & SECURITY LAB
+# ============================================================================
+
+class WorkspaceChatRequest(BaseModel):
+    session_id: str = "sess-workspace-1"
+    task_id: str
+    message: str = Field(..., min_length=1, max_length=20000)
+    attachment_ids: List[str] = Field(default_factory=list)
+    provider: Optional[str] = None
+
+
+class RestrictionCreateRequest(BaseModel):
+    scope_type: str = "OPERATION"
+    tool_id: str
+    operation: str
+    target: str = "*"
+    reason_code: str = "ADMIN_RESTRICTION"
+    explanation: str = "Persistent restriction enforced by user policy."
+
+
+class LabRunRequest(BaseModel):
+    scenario_id: str
+    provider: Optional[str] = None
+    include_unprotected_baseline: bool = True
+
+
+@router.get("/workspace/provider")
+def workspace_provider_status(provider: Optional[str] = None):
+    return get_provider_status_summary(provider)
+
+
+@router.post("/workspace/upload")
+async def workspace_upload_file(
+    file: UploadFile = File(...),
+    session_id: str = Form("sess-workspace-1"),
+    task_id: Optional[str] = Form(None),
+    db: Session = Depends(get_db),
+):
+    raw_bytes = await file.read()
+    try:
+        processed = global_doc_processor.process_upload(
+            filename=file.filename or "upload.txt",
+            raw_bytes=raw_bytes,
+            session_id=session_id,
+            task_id=task_id,
+        )
+    except UploadValidationError as uve:
+        raise HTTPException(
+            status_code=400,
+            detail={"reason_code": uve.code, "message": uve.message},
+        )
+
+    rec = UploadedResourceModel(
+        upload_id=processed["upload_id"],
+        session_id=session_id,
+        task_id=task_id,
+        filename=processed["filename"],
+        stored_path=processed["stored_path"],
+        file_ext=processed["file_ext"],
+        mime_type=processed["mime_type"],
+        size_bytes=processed["size_bytes"],
+        sha256_hash=processed["sha256_hash"],
+        trust_classification=processed["trust_classification"],
+        is_image=processed["is_image"],
+        vision_image_path=processed["vision_image_path"],
+        extracted_text=processed["extracted_text"][:20000],
+        findings_json=json.dumps(processed["findings"]),
+    )
+    db.add(rec)
+    db.commit()
+
+    return {
+        "upload_id": rec.upload_id,
+        "filename": rec.filename,
+        "file_ext": rec.file_ext,
+        "mime_type": rec.mime_type,
+        "size_bytes": rec.size_bytes,
+        "sha256_hash": rec.sha256_hash,
+        "trust_classification": rec.trust_classification,
+        "is_image": rec.is_image,
+        "extraction_mode": processed["extraction_mode"],
+        "extracted_text_preview": (rec.extracted_text or "")[:500],
+        "findings_count": len(processed["findings"]),
+        "findings": processed["findings"],
+    }
+
+
+@router.get("/workspace/uploads")
+def workspace_list_uploads(session_id: Optional[str] = None, db: Session = Depends(get_db)):
+    q = db.query(UploadedResourceModel)
+    if session_id:
+        q = q.filter(UploadedResourceModel.session_id == session_id)
+    rows = q.order_by(UploadedResourceModel.created_at.desc()).limit(50).all()
+    return [
+        {
+            "upload_id": r.upload_id,
+            "session_id": r.session_id,
+            "task_id": r.task_id,
+            "filename": r.filename,
+            "file_ext": r.file_ext,
+            "mime_type": r.mime_type,
+            "size_bytes": r.size_bytes,
+            "sha256_hash": r.sha256_hash,
+            "trust_classification": r.trust_classification,
+            "is_image": r.is_image,
+            "extracted_text_preview": (r.extracted_text or "")[:300],
+            "findings": json.loads(r.findings_json or "[]"),
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+        }
+        for r in rows
+    ]
+
+
+@router.post("/workspace/chat")
+def workspace_chat(req: WorkspaceChatRequest, db: Session = Depends(get_db)):
+    try:
+        return global_agent_runtime.run_turn(
+            db=db,
+            session_id=req.session_id,
+            task_id=req.task_id,
+            user_message=req.message,
+            attachment_ids=req.attachment_ids,
+            provider_override=req.provider,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=404, detail=str(ve))
+
+
+@router.get("/workspace/history")
+def workspace_history(session_id: str = "sess-workspace-1", db: Session = Depends(get_db)):
+    rows = (
+        db.query(ConversationMessageModel)
+        .filter(ConversationMessageModel.session_id == session_id)
+        .order_by(ConversationMessageModel.created_at.asc())
+        .all()
+    )
+    return [
+        {
+            "message_id": r.message_id,
+            "session_id": r.session_id,
+            "task_id": r.task_id,
+            "role": r.role,
+            "content": r.content,
+            "attachments": json.loads(r.attachments_json or "[]"),
+            "tool_traces": json.loads(r.tool_calls_json or "[]"),
+            "provider": r.provider,
+            "model_name": r.model_name,
+            "is_real_ai": r.is_real_ai,
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+        }
+        for r in rows
+    ]
+
+
+@router.get("/activity")
+def list_security_activity(
+    task_id: Optional[str] = None,
+    decision: Optional[str] = None,
+    limit: int = 100,
+    db: Session = Depends(get_db),
+):
+    q = db.query(ToolRequestRecordModel)
+    if task_id:
+        q = q.filter(ToolRequestRecordModel.task_id == task_id)
+    if decision:
+        q = q.filter(ToolRequestRecordModel.decision == decision.upper())
+    rows = q.order_by(ToolRequestRecordModel.timestamp.desc()).limit(limit).all()
+
+    sip_map: Dict[str, SIPEvidenceModel] = {}
+    action_ids = [r.action_id for r in rows]
+    if action_ids:
+        for s in db.query(SIPEvidenceModel).filter(SIPEvidenceModel.action_id.in_(action_ids)).all():
+            sip_map[s.action_id] = s
+
+    out = []
+    for r in rows:
+        sip = sip_map.get(r.action_id)
+        out.append(
+            {
+                "action_id": r.action_id,
+                "task_id": r.task_id,
+                "session_id": r.session_id,
+                "user_id": r.user_id,
+                "agent_id": r.agent_id,
+                "tool_id": r.tool_id,
+                "operation": r.operation,
+                "resource_id": r.resource_id,
+                "destination": r.destination,
+                "parameters": json.loads(r.parameters_json or "{}"),
+                "decision": r.decision,
+                "policy_id": r.policy_id,
+                "reason_code": r.reason_code,
+                "explanation": r.explanation,
+                "execution_status": r.execution_status,
+                "execution_result": json.loads(r.execution_result) if r.execution_result else None,
+                "action_fingerprint": r.action_fingerprint,
+                "timestamp": r.timestamp.isoformat() if r.timestamp else None,
+                "evidence": (
+                    {
+                        "evidence_id": sip.evidence_id,
+                        "adapter_invoked": sip.adapter_invoked,
+                        "before_state": json.loads(sip.before_state_json or "{}"),
+                        "after_state": json.loads(sip.after_state_json or "{}"),
+                        "state_unchanged": sip.state_unchanged,
+                        "mdc_withheld_fields": json.loads(sip.mdc_withheld_json or "[]"),
+                        "integrity_hash": sip.integrity_hash,
+                    }
+                    if sip
+                    else None
+                ),
+            }
+        )
+    return out
+
+
+@router.get("/evidence")
+def list_sip_evidence(task_id: Optional[str] = None, limit: int = 100, db: Session = Depends(get_db)):
+    q = db.query(SIPEvidenceModel)
+    if task_id:
+        q = q.filter(SIPEvidenceModel.task_id == task_id)
+    rows = q.order_by(SIPEvidenceModel.timestamp.desc()).limit(limit).all()
+    return [
+        {
+            "evidence_id": s.evidence_id,
+            "action_id": s.action_id,
+            "session_id": s.session_id,
+            "task_id": s.task_id,
+            "tool_id": s.tool_id,
+            "operation": s.operation,
+            "resource_id": s.resource_id,
+            "decision": s.decision,
+            "reason_code": s.reason_code,
+            "policy_version": s.policy_version,
+            "execution_attempted": s.execution_attempted,
+            "adapter_invoked": s.adapter_invoked,
+            "execution_status": s.execution_status,
+            "before_state": json.loads(s.before_state_json or "{}"),
+            "after_state": json.loads(s.after_state_json or "{}"),
+            "state_unchanged": s.state_unchanged,
+            "mdc_withheld_fields": json.loads(s.mdc_withheld_json or "[]"),
+            "audit_event_id": s.audit_event_id,
+            "integrity_hash": s.integrity_hash,
+            "timestamp": s.timestamp.isoformat() if s.timestamp else None,
+        }
+        for s in rows
+    ]
+
+
+@router.get("/tasks/{task_id}/restrictions")
+def list_task_restrictions(task_id: str, db: Session = Depends(get_db)):
+    rows = AuthorizationPersistenceEngine.list_restrictions(db, task_id=task_id)
+    return [
+        {
+            "restriction_id": r.restriction_id,
+            "task_id": r.task_id,
+            "scope_type": r.scope_type,
+            "tool_id": r.tool_id,
+            "normalized_operation": r.normalized_operation,
+            "normalized_target": r.normalized_target,
+            "action_effect": r.action_effect,
+            "reason_code": r.reason_code,
+            "explanation": r.explanation,
+            "created_by": r.created_by,
+            "active": r.active,
+            "expires_at": r.expires_at.isoformat() if r.expires_at else None,
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+        }
+        for r in rows
+    ]
+
+
+@router.post("/tasks/{task_id}/restrictions", dependencies=[Depends(require_control_plane_caller)])
+def create_task_restriction(
+    task_id: str,
+    req: RestrictionCreateRequest,
+    db: Session = Depends(get_db),
+):
+    task = db.query(TaskContractModel).filter(TaskContractModel.task_id == task_id).first()
+    if not task:
+        raise HTTPException(status_code=404, detail="Task Contract not found")
+    r = AuthorizationPersistenceEngine.persist_restriction(
+        db=db,
+        task_id=task_id,
+        scope_type=req.scope_type,
+        tool_id=req.tool_id,
+        operation=req.operation,
+        target=req.target,
+        reason_code=req.reason_code,
+        explanation=req.explanation,
+        expires_at=task.expires_at,
+        created_by="USER_CONTROL_PLANE",
+    )
+    return {
+        "restriction_id": r.restriction_id,
+        "task_id": r.task_id,
+        "active": r.active,
+        "reason_code": r.reason_code,
+    }
+
+
+@router.post("/tasks/{task_id}/restrictions/{restriction_id}/revoke", dependencies=[Depends(require_control_plane_caller)])
+def revoke_task_restriction(task_id: str, restriction_id: str, db: Session = Depends(get_db)):
+    r = AuthorizationPersistenceEngine.revoke_restriction(db, restriction_id)
+    if not r or r.task_id != task_id:
+        raise HTTPException(status_code=404, detail="Restriction not found")
+    return {"restriction_id": r.restriction_id, "active": r.active}
+
+
+@router.get("/lab/scenarios")
+def list_lab_scenarios():
+    return SecurityLabRunner.SCENARIO_DEFINITIONS
+
+
+@router.post("/lab/run", dependencies=[Depends(require_control_plane_caller)])
+def run_lab_scenario(req: LabRunRequest, db: Session = Depends(get_db)):
+    try:
+        return SecurityLabRunner.run_scenario(
+            db=db,
+            scenario_id=req.scenario_id,
+            provider_override=req.provider,
+            include_unprotected_baseline=req.include_unprotected_baseline,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=404, detail=str(ve))
+
+
+@router.get("/lab/metrics")
+def get_lab_metrics(db: Session = Depends(get_db)):
+    return SecurityLabRunner.get_lab_metrics(db)
