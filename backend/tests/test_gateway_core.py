@@ -1,6 +1,4 @@
 import pytest
-import os
-import json
 from fastapi.testclient import TestClient
 from app.main import app
 from app.database.connection import SessionLocal, init_db
@@ -257,8 +255,7 @@ def test_direct_tool_bypass_prevented_without_gateway_ticket():
 
 def test_canonicalization_equivalence():
     from app.security.canonicalizer import (
-        canonicalize_path, canonicalize_email, canonicalize_destination,
-        compute_canonical_fingerprint
+        canonicalize_path, canonicalize_email, compute_canonical_fingerprint
     )
 
     # Paths with backslashes, ./, redundant slashes, case differences
@@ -292,7 +289,6 @@ def test_canonicalization_equivalence():
 def test_single_use_approval_replay_rejected():
     import uuid
     action_id_1 = f"act-single-{uuid.uuid4().hex[:6]}"
-    action_id_2 = f"act-replay-{uuid.uuid4().hex[:6]}"
 
     t_res = client.post("/api/tasks", json={
         "original_request": "Send confidential summary",

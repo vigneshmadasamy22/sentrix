@@ -1,8 +1,7 @@
-import pytest
 from app.security.dlp_classifier import DLPClassifier, validate_verhoeff, validate_luhn
 from app.security.injection_scanner import InjectionScanner
 from app.security.egress_broker import EgressBroker
-from app.security.schemas import ToolRequest, DataSensitivityEnum
+from app.security.schemas import ToolRequest
 
 
 def test_aadhaar_verhoeff():

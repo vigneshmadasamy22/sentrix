@@ -6,9 +6,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.database.connection import SessionLocal, init_db
-from app.database.models import TaskContractModel, SessionStateModel, HumanApprovalModel
-from app.security.canonicalizer import compute_canonical_fingerprint, canonicalize_path, canonicalize_destination
-from app.security.tool_registry import global_tool_registry
+from app.database.models import TaskContractModel
 
 client = TestClient(app)
 
@@ -72,7 +70,7 @@ def test_task_contract_revoked():
 def test_task_contract_expired():
     """Verify that an expired Task Contract capability fails closed."""
     db = SessionLocal()
-    past_time = datetime.datetime.utcnow() - datetime.timedelta(hours=2)
+    past_time = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) - datetime.timedelta(hours=2)
     expired_task = TaskContractModel(
         task_id=f"task_exp_{uuid.uuid4().hex[:8]}",
         original_request="Expired capability task",
@@ -126,8 +124,8 @@ def test_action_budget_exceeded():
         required_approvals='[]',
         action_budget=3,
         action_count=3,  # Already at budget
-        created_at=datetime.datetime.utcnow(),
-        expires_at=datetime.datetime.utcnow() + datetime.timedelta(hours=1),
+        created_at=datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None),
+        expires_at=datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) + datetime.timedelta(hours=1),
         revoked=False,
         version=1
     )

@@ -1,27 +1,23 @@
 import io
-import json
 import os
 import tempfile
 import uuid
 import pymupdf
+import pytest
 from PIL import Image, ImageDraw
 from fastapi.testclient import TestClient
 
-from app.agents.agent_runtime import AgentRuntime
 from app.agents.provider import resolve_provider
 from app.data_minimization.mdc import MinimumDisclosureCompiler
 from app.database.connection import get_db
 from app.database.models import SIPEvidenceModel
 from app.gateway.service import SecurityGatewayService
 from app.main import app
-from app.observability.tracing import global_security_tracer
-from app.persistence.ape import AuthorizationPersistenceEngine
 from app.resources.business_db import BusinessDatabase
 from app.resources.sandbox_files import SandboxFileStore
 from app.security.aste import StagedTransactionEngine
 from app.security.schemas import DecisionEnum, ToolRequest
 from app.security_evidence.sip import SecurityImpactProofEngine
-from app.security_events.bus import global_security_event_bus
 from app.worker.tool_worker import ProtectedToolWorker
 
 
@@ -376,11 +372,12 @@ def test_aste_staged_preview_and_rollback_scope():
             parameters={"recipient": "alice@example.invalid"},
             before_snapshot={},
         )
-        assert False, "send_email must not be accepted as ASTE-rollback-capable"
+        raise AssertionError("send_email must not be accepted as ASTE-rollback-capable")
     except ValueError as ve:
         assert "outside supported reversible ASTE scope" in str(ve)
 
 
+@pytest.mark.live_llm
 def test_live_ollama_gemma4_shield_events_and_image_attack():
     provider = resolve_provider("ollama")
     if not provider.is_real_ai:

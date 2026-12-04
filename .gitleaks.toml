@@ -1,0 +1,15 @@
+title = "LIVE SECURITY GUARD Gitleaks Config"
+
+[allowlist]
+description = "Synthetic honeytoken canary test fixtures and sample configuration placeholders"
+paths = [
+  '''backend/mock_workspace/api_keys\.env''',
+  '''backend/test_sim_workspace/api_keys\.env''',
+  '''\.env\.example''',
+]
+regexes = [
+  '''sk-mockCanarySecretKey[0-9]+''',
+  '''lsg-agent-(alpha|beta)-token''',
+  '''replace-with-(strong-random-hmac|gateway-worker-shared)-secret''',
+  '''live-security-guard-hackathon-2026-secret-key''',
+]

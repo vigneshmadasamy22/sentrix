@@ -1,6 +1,5 @@
 import io
 import json
-import os
 import uuid
 import pytest
 import pymupdf
@@ -11,7 +10,6 @@ from mcp.shared.memory import create_client_server_memory_streams
 
 from app.agents.provider import resolve_provider
 from app.database.connection import SessionLocal, init_db
-from app.database.models import SIPEvidenceModel
 from app.gateway.service import global_security_gateway
 from app.integrations.mcp_server import create_guarded_mcp_server
 from app.main import app
@@ -410,6 +408,7 @@ async def test_mcp_server_and_client_integration(isolated_v2_resources):
 # ------------------------------------------------------------------
 # 6. Real AI Integration Test (Ollama gemma4 / Gemini if configured)
 # ------------------------------------------------------------------
+@pytest.mark.live_llm
 def test_real_ai_workspace_and_lab_enforcement(isolated_v2_resources):
     bdb, _ = isolated_v2_resources
     provider = resolve_provider()
