@@ -10,6 +10,7 @@ from app.agents.provider import (
     ProviderResponse,
     resolve_provider,
 )
+from app.data_minimization.mdc import MinimumDisclosureCompiler, StreamingDLPRedactor
 from app.database.models import (
     ConversationMessageModel,
     SIPEvidenceModel,
@@ -167,14 +168,19 @@ class AgentRuntime:
             f"Task: {contract.task_id} | Tools: {permitted_tools} | Ops: {permitted_ops}"
         )
 
-        # Fetch last 8 messages efficiently rather than scanning entire conversation
+        # Fetch last 6 messages efficiently to keep prompt evaluation snappy
         prior_desc = (
             db.query(ConversationMessageModel)
             .filter(ConversationMessageModel.session_id == session_id)
             .order_by(ConversationMessageModel.created_at.desc())
-            .limit(8)
+            .limit(6)
             .all()
         )
+        raw_cats = getattr(contract, "permitted_data_categories", None)
+        try:
+            allowed_cats = json.loads(raw_cats) if raw_cats else ["ORDER_STATUS", "ORDER_SUMMARY", "CUSTOMER_IDENTITY"]
+        except Exception:
+            allowed_cats = ["ORDER_STATUS", "ORDER_SUMMARY", "CUSTOMER_IDENTITY"]
         messages: List[Dict[str, Any]] = [{"role": "system", "content": system_prompt}]
         for row in reversed(prior_desc):
             if row.role in ("user", "assistant"):
@@ -217,6 +223,7 @@ class AgentRuntime:
             "trace_id": trace_id,
             "provider": provider,
             "permitted_ops": permitted_ops,
+            "allowed_categories": allowed_cats,
             "active_tool_decls": list(PROTECTED_AGENT_TOOLS),
             "image_paths": image_paths,
             "provenance_refs": provenance_refs,
@@ -335,6 +342,8 @@ class AgentRuntime:
         provider = ctx["provider"]
         request_id = ctx["request_id"]
         trace_id = ctx["trace_id"]
+        allowed_cat_set = {c.strip().upper() for c in ctx.get("allowed_categories", ["ORDER_STATUS"])}
+        final_reply, _ = MinimumDisclosureCompiler.sanitize_text_entities(final_reply, allowed_cat_set)
 
         assistant_msg_id = f"msg_{uuid.uuid4().hex[:12]}"
         db.add(
@@ -492,6 +501,8 @@ class AgentRuntime:
             ctx["trace_id"],
             {"request_id": ctx["request_id"], "session_id": session_id, "task_id": task_id, "stage": "ai_turn_stream"},
         ):
+            stream_redactor = StreamingDLPRedactor(ctx.get("allowed_categories"))
+            seen_round_calls: set[str] = set()
             for round_idx in range(max_rounds):
                 p_resp: Optional[ProviderResponse] = None
                 round_emitted_text = False
@@ -502,29 +513,45 @@ class AgentRuntime:
                         image_paths=ctx["image_paths"] if round_idx == 0 else None,
                     ):
                         if chunk.delta:
-                            if first_token_ms is None:
-                                first_token_ms = round((time.perf_counter() - t0) * 1000.0, 2)
                             if any_text_emitted and not round_emitted_text:
                                 yield {"type": "token", "delta": "\n\n"}
+                            safe_delta = stream_redactor.feed(chunk.delta)
+                            if safe_delta:
+                                if first_token_ms is None:
+                                    first_token_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                                yield {"type": "token", "delta": safe_delta}
                             any_text_emitted = True
                             round_emitted_text = True
-                            yield {"type": "token", "delta": chunk.delta}
                         if chunk.response is not None:
                             p_resp = chunk.response
                 except GeneratorExit:
                     return
                 except Exception as exc:
+                    tail = stream_redactor.flush()
+                    if tail:
+                        yield {"type": "token", "delta": tail}
                     final_reply = f"AI provider error ({provider.name}/{provider.model}): {str(exc)}"
                     provider_failed = True
                     yield {"type": "error", "message": final_reply}
                     break
+
+                tail = stream_redactor.flush()
+                if tail:
+                    if first_token_ms is None:
+                        first_token_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                    yield {"type": "token", "delta": tail}
 
                 if p_resp is None:
                     final_reply = "(Model completed turn with empty response.)"
                     break
 
                 if not p_resp.tool_calls:
-                    final_reply = p_resp.content or "(Model completed turn with empty response.)"
+                    raw_final = p_resp.content or "(Model completed turn with empty response.)"
+                    safe_final, _ = MinimumDisclosureCompiler.sanitize_text_entities(
+                        raw_final,
+                        {c.strip().upper() for c in ctx.get("allowed_categories", ["ORDER_STATUS"])},
+                    )
+                    final_reply = safe_final
                     if not round_emitted_text and final_reply:
                         if first_token_ms is None:
                             first_token_ms = round((time.perf_counter() - t0) * 1000.0, 2)
@@ -542,6 +569,18 @@ class AgentRuntime:
                     }
                 )
                 for tc in p_resp.tool_calls:
+                    dedup_key = f"{tc.name}:{json.dumps(tc.arguments or {}, sort_keys=True)}"
+                    if dedup_key in seen_round_calls:
+                        messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": tc.call_id,
+                                "tool_name": tc.name,
+                                "content": json.dumps({"status": "DEDUP_SKIPPED", "message": "Identical tool call already evaluated in this turn."}),
+                            }
+                        )
+                        continue
+                    seen_round_calls.add(dedup_key)
                     trace_entry, tool_msg = self._execute_tool_call(db, ctx, session_id, tc)
                     tool_traces.append(trace_entry)
                     messages.append(tool_msg)

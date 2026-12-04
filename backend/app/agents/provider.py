@@ -811,8 +811,8 @@ def _check_ollama_models(base_url: str, ttl_seconds: float = 3.0) -> List[str]:
 
 def warm_up_ollama() -> bool:
     """
-    Preload the selected Ollama model into memory with keep_alive enabled so the
-    first chat request avoids a cold model-load pause.
+    Preload the selected Ollama model and the 18-tool JSON schema KV prefix
+    with keep_alive enabled so the first user chat avoids cold eval latency.
     """
     if os.environ.get("LSG_DISABLE_WARMUP", "0") == "1" or os.environ.get("PYTEST_CURRENT_TEST"):
         return False
@@ -830,10 +830,20 @@ def warm_up_ollama() -> bool:
             f"{ollama_url}/api/chat",
             json={
                 "model": chosen,
-                "messages": [],
+                "messages": [
+                    {"role": "system", "content": "You are LIVE SECURITY GUARD."},
+                    {"role": "user", "content": "Ready?"},
+                ],
+                "tools": PROTECTED_AGENT_TOOLS,
+                "think": os.environ.get("OLLAMA_THINK", "false").lower() == "true",
                 "keep_alive": os.environ.get("OLLAMA_KEEP_ALIVE", "30m"),
+                "stream": False,
+                "options": {
+                    "num_ctx": int(os.environ.get("OLLAMA_NUM_CTX", "4096")),
+                    "num_predict": 1,
+                },
             },
-            timeout=15.0,
+            timeout=35.0,
         )
         return resp.status_code == 200
     except Exception:

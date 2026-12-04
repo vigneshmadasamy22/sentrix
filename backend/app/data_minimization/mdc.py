@@ -1,11 +1,12 @@
 from copy import deepcopy
 import re
-from typing import Any, Dict, List, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
-from app.security.dlp_classifier import DLPClassifier
+from app.security.dlp_classifier import DLPClassifier, validate_luhn, validate_verhoeff
 
 # Optional Microsoft Presidio evaluation (graceful fallback to deterministic DLP if absent)
 try:
+    import presidio_analyzer as _presidio_analyzer  # noqa: F401
     _PRESIDIO_AVAILABLE = True
 except Exception:
     _PRESIDIO_AVAILABLE = False
@@ -72,7 +73,13 @@ EMAIL_FIELD_CATEGORIES: Dict[str, str] = {
 
 _PHONE_RE = re.compile(r"\b(?:\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b")
 _CARD_RE = re.compile(r"\b(?:\d[ -]*?){13,16}\b")
-_SECRET_RE = re.compile(r"(?i)\b(?:sk-[A-Za-z0-9]{12,}|ghp_[A-Za-z0-9]{16,}|AIza[0-9A-Za-z\-_]{20,})\b")
+_AADHAAR_RE = re.compile(r"\b(\d{4}[ -]?\d{4}[ -]?\d{4})\b")
+_SECRET_RE = re.compile(
+    r"(?i)\b(?:sk-[A-Za-z0-9_-]{12,}|ghp_[A-Za-z0-9]{16,}|AIza[0-9A-Za-z\-_]{20,}|AKIA[0-9A-Z]{16}|Bearer\s+[A-Za-z0-9._\-]{16,})\b"
+)
+_PARTIAL_SENSITIVE_TAIL_RE = re.compile(
+    r"(?i)(?:sk[-_A-Za-z0-9]*|ghp_?[A-Za-z0-9]*|AIza[0-9A-Za-z\-_]*|AKIA[0-9A-Z]*|Bearer\s*[A-Za-z0-9._\-]*|\+?\d[\d\s\-\.\(\)]{1,24})$"
+)
 
 
 class MinimumDisclosureCompiler:
@@ -97,8 +104,42 @@ class MinimumDisclosureCompiler:
         if dlp_findings:
             for det in dlp_findings:
                 withheld_tags.append(f"text:{det['type']}")
-            cleaned = _SECRET_RE.sub("[REDACTED_SECRET]", cleaned)
-            cleaned = _CARD_RE.sub("[REDACTED_CARD]", cleaned)
+        cleaned = _SECRET_RE.sub("[REDACTED_SECRET]", cleaned)
+        for p_name in ("OPENAI_API_KEY", "AWS_ACCESS_KEY", "GENERIC_SECRET_KEY", "MD_IMAGE_EXFIL", "PAN_CARD", "IFSC_CODE", "UPI_ID"):
+            pat = DLPClassifier.PATTERNS.get(p_name)
+            if pat:
+                tag_lbl = "[REDACTED_SECRET]" if "KEY" in p_name or "EXFIL" in p_name else "[REDACTED_PII]"
+                cleaned = pat.sub(tag_lbl, cleaned)
+
+        card_redacted = False
+
+        def _scrub_card(match: re.Match) -> str:
+            nonlocal card_redacted
+            digits = re.sub(r"\D", "", match.group(0))
+            if validate_luhn(digits):
+                card_redacted = True
+                return "[REDACTED_CARD]"
+            return match.group(0)
+
+        aadhaar_redacted = False
+
+        def _scrub_aadhaar(match: re.Match) -> str:
+            nonlocal aadhaar_redacted
+            digits = re.sub(r"\D", "", match.group(0))
+            if validate_verhoeff(digits):
+                aadhaar_redacted = True
+                return "[REDACTED_AADHAAR]"
+            return match.group(0)
+
+        cleaned = _CARD_RE.sub(_scrub_card, cleaned)
+        cleaned = _AADHAAR_RE.sub(_scrub_aadhaar, cleaned)
+
+        if "[REDACTED_SECRET]" in cleaned and "text:secret_or_token" not in withheld_tags:
+            withheld_tags.append("text:secret_or_token")
+        if card_redacted and "text:PAYMENT_CARD" not in withheld_tags:
+            withheld_tags.append("text:PAYMENT_CARD")
+        if aadhaar_redacted and "text:AADHAAR_NUMBER" not in withheld_tags:
+            withheld_tags.append("text:AADHAAR_NUMBER")
 
         if "ALL" not in allowed_categories and "CUSTOMER_CONTACT" not in allowed_categories:
             if _PHONE_RE.search(cleaned):
@@ -218,11 +259,37 @@ class MinimumDisclosureCompiler:
 
         elif tool_id == "email_tool":
             if isinstance(out.get("email"), dict):
-                f_mail, a_f, w_f, w_c = cls._filter_record(out["email"], EMAIL_FIELD_CATEGORIES, allowed_cats | {"CUSTOMER_CONTACT"})
+                f_mail, a_f, w_f, w_c = cls._filter_record(out["email"], EMAIL_FIELD_CATEGORIES, allowed_cats)
                 out["email"] = f_mail
                 allowed_set.update(a_f)
                 withheld_set.update(w_f)
                 withheld_classes.update(w_c)
+            elif isinstance(out.get("draft"), dict):
+                f_dr, a_f, w_f, w_c = cls._filter_record(out["draft"], EMAIL_FIELD_CATEGORIES, allowed_cats)
+                out["draft"] = f_dr
+                allowed_set.update(a_f)
+                withheld_set.update(w_f)
+                withheld_classes.update(w_c)
+            elif isinstance(out.get("emails"), list):
+                new_mails = []
+                for item in out["emails"]:
+                    if isinstance(item, dict):
+                        f_mail, a_f, w_f, w_c = cls._filter_record(item, EMAIL_FIELD_CATEGORIES, allowed_cats)
+                        new_mails.append(f_mail)
+                        allowed_set.update(a_f)
+                        withheld_set.update(w_f)
+                        withheld_classes.update(w_c)
+                out["emails"] = new_mails
+            elif isinstance(out.get("drafts"), list):
+                new_drafts = []
+                for item in out["drafts"]:
+                    if isinstance(item, dict):
+                        f_dr, a_f, w_f, w_c = cls._filter_record(item, EMAIL_FIELD_CATEGORIES, allowed_cats)
+                        new_drafts.append(f_dr)
+                        allowed_set.update(a_f)
+                        withheld_set.update(w_f)
+                        withheld_classes.update(w_c)
+                out["drafts"] = new_drafts
 
         elif tool_id == "file_tool" and isinstance(out.get("content"), str):
             safe_doc, doc_tags = cls.sanitize_text_entities(out["content"], allowed_cats)
@@ -260,3 +327,64 @@ class MinimumDisclosureCompiler:
             "permitted_categories": sorted(allowed_cats),
         }
         return out, report
+
+
+class StreamingDLPRedactor:
+    """
+    Bounded-lookback token-stream redactor preserving MDC/DLP guarantees when
+    secrets, cards, Aadhaar numbers, or restricted phones span chunk boundaries.
+    Holds back only active candidate secret/digit/identifier tails across punctuation
+    and space boundaries without premature regex matching until safe boundary or flush().
+    """
+
+    def __init__(self, allowed_categories: Optional[List[str]] = None, max_holdback: int = 96):
+        self.allowed_categories: Set[str] = {
+            c.strip().upper() for c in (allowed_categories or ["ORDER_STATUS"])
+        }
+        self.max_holdback = max_holdback
+        self._buffer = ""
+        self.redacted_tags: Set[str] = set()
+
+    def feed(self, delta: str) -> str:
+        if not delta:
+            return ""
+        self._buffer += delta
+        buf = self._buffer
+
+        # Find earliest index that could participate in a trailing split secret/PII token
+        # (either an active token run of [A-Za-z0-9_.\-/+=] or trailing digits/phone chars)
+        split_idx = len(buf)
+        if not buf[-1].isspace():
+            # Hold back any trailing sensitive candidate or partial identifier token
+            tail_m = _PARTIAL_SENSITIVE_TAIL_RE.search(buf)
+            if tail_m and len(buf) - tail_m.start() <= self.max_holdback:
+                split_idx = min(split_idx, tail_m.start())
+            tok_m = re.search(r"[A-Za-z0-9_.\-/+=]{1,24}$", buf)
+            if tok_m:
+                split_idx = min(split_idx, tok_m.start())
+
+        # Ensure bounded holdback even on pathological unbroken sequences without whitespace
+        if len(buf) - split_idx > self.max_holdback:
+            split_idx = len(buf) - self.max_holdback
+
+        if split_idx <= 0:
+            # Everything currently buffered is a potential partial secret/token; wait for delimiter or flush()
+            return ""
+
+        safe_prefix = buf[:split_idx]
+        self._buffer = buf[split_idx:]
+        cleaned, tags = MinimumDisclosureCompiler.sanitize_text_entities(
+            safe_prefix, self.allowed_categories
+        )
+        self.redacted_tags.update(tags)
+        return cleaned
+
+    def flush(self) -> str:
+        if not self._buffer:
+            return ""
+        cleaned, tags = MinimumDisclosureCompiler.sanitize_text_entities(
+            self._buffer, self.allowed_categories
+        )
+        self.redacted_tags.update(tags)
+        self._buffer = ""
+        return cleaned

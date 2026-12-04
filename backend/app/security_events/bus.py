@@ -106,9 +106,13 @@ class SecurityEventBus:
 
     def unsubscribe(self, session_id: str, q: queue.Queue) -> None:
         with self._lock:
-            subs = self._subscribers.get(session_id, [])
+            subs = self._subscribers.get(session_id)
+            if not subs:
+                return
             if q in subs:
                 subs.remove(q)
+            if not subs:
+                self._subscribers.pop(session_id, None)
 
     async def stream_sse(self, session_id: str):
         """
