@@ -1,99 +1,164 @@
-import React from 'react';
-import { Shield, Menu, User, Box } from 'lucide-react';
-import { ProviderStatus } from '../types';
+import React, { useState } from 'react';
+import {
+  Shield,
+  Menu,
+  User,
+  Volume2,
+  VolumeX,
+  Bell,
+  HelpCircle,
+  X,
+} from 'lucide-react';
 
 interface HeaderProps {
-  providerStatus: ProviderStatus | null;
   gatewayHealthy: boolean;
   sessionFrozen: boolean;
+  voiceMuted: boolean;
+  notificationsCount: number;
+  onToggleVoiceMute: () => void;
+  onOpenNotifications: () => void;
   onOpenMobileNav: () => void;
   onNavigateSettings: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
-  providerStatus,
   gatewayHealthy,
   sessionFrozen,
+  voiceMuted,
+  notificationsCount,
+  onToggleVoiceMute,
+  onOpenNotifications,
   onOpenMobileNav,
   onNavigateSettings,
 }) => {
+  const [helpOpen, setHelpOpen] = useState(false);
+
   return (
-    <header className="h-14 border-b border-[#1A1617] bg-[#060607]/90 backdrop-blur-sm px-4 md:px-6 flex items-center justify-between shrink-0 z-20">
-      {/* Left: Mobile Menu + Glowing Red Shield Logo + Brand Title */}
-      <div className="flex items-center space-x-3 min-w-0">
+    <header className="relative h-16 px-4 md:px-6 flex items-center justify-between shrink-0 z-30">
+      {/* Left: Glowing Shield Logo + LIVE SECURITY GUARD + Exact Subtitle */}
+      <div className="flex items-center space-x-3.5 min-w-0">
         <button
           type="button"
           onClick={onOpenMobileNav}
           aria-label="Open navigation menu"
-          className="md:hidden p-1.5 rounded-lg text-[#A1A1AA] hover:text-[#F5F5F5] hover:bg-[#171717] transition"
+          className="md:hidden p-2 rounded-xl text-[#A7A7B5] hover:text-[#F8F8FA] hover:bg-white/5 transition"
         >
           <Menu className="w-5 h-5" />
         </button>
 
-        <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#2A0B10] to-[#120709] border border-[#EF3340]/55 flex items-center justify-center shadow-[0_0_20px_-4px_rgba(239,51,64,0.45)] shrink-0">
-          <Shield className="w-4 h-4 text-[#EF3340]" />
+        <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-[#3A0C16] to-[#13090E] border border-[#FF304C]/65 flex items-center justify-center shadow-[0_0_24px_-4px_rgba(255,48,76,0.55)] shrink-0">
+          <Shield className="w-5 h-5 text-[#FF304C]" />
         </div>
 
-        <div className="min-w-0 pr-3 border-r border-[#241618] hidden sm:block">
-          <div className="text-sm font-bold tracking-wide text-[#F5F5F5] truncate leading-tight">
+        <div className="min-w-0">
+          <div className="text-sm sm:text-base font-bold tracking-wider text-[#F8F8FA] truncate leading-tight">
             LIVE SECURITY GUARD
           </div>
-          <div className="text-[11px] text-[#A1A1AA] truncate leading-tight">
-            Your Secure AI Assistant
-          </div>
-        </div>
-        <div className="sm:hidden min-w-0">
-          <div className="text-xs font-bold tracking-wide text-[#F5F5F5] truncate">
-            LIVE SECURITY GUARD
+          <div className="text-[11px] sm:text-xs text-[#A7A7B5] truncate leading-tight">
+            AI Assistant with Independent Tool Security.
           </div>
         </div>
       </div>
 
-      {/* Right: Guard Active Pill + Live Model Pill + Profile Button */}
-      <div className="flex items-center space-x-2.5 shrink-0">
+      {/* Right: System Online (Genuine Health) + Voice Control + Notifications + Help + User */}
+      {/* Note: NO model name / gemma4 badge or selector here per design specification */}
+      <div className="flex items-center space-x-2 sm:space-x-2.5 shrink-0">
         {sessionFrozen ? (
           <div
-            className="flex items-center space-x-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-[#1A090B] text-[#EF3340] border border-[#EF3340]/60 shadow-[0_0_16px_-6px_rgba(239,51,64,0.5)]"
+            className="flex items-center space-x-2 px-3 py-1.5 rounded-full text-xs font-medium bg-[rgba(48,12,18,0.78)] text-[#FF304C] border border-[#FF304C]/60 backdrop-blur-md"
             title="Session frozen: all tool execution halted"
           >
-            <Shield className="w-3.5 h-3.5 text-[#EF3340]" />
+            <span className="w-2 h-2 rounded-full bg-[#FF304C] shadow-[0_0_8px_#FF304C]" />
             <span>Session Frozen</span>
           </div>
         ) : gatewayHealthy ? (
           <div
-            className="flex items-center space-x-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-[#140A0C] text-[#F5F5F5] border border-[#EF3340]/50 shadow-[0_0_18px_-6px_rgba(239,51,64,0.42)]"
-            title="Security Gateway actively enforcing task contracts"
+            className="flex items-center space-x-2 px-3 py-1.5 rounded-full text-xs font-medium bg-[rgba(20,20,28,0.75)] text-[#F8F8FA] border border-white/10 backdrop-blur-md"
+            title="Backend Security Gateway health check succeeded"
           >
-            <Shield className="w-3.5 h-3.5 text-[#EF3340]" />
-            <span>Guard Active</span>
+            <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.7)]" />
+            <span className="hidden xs:inline sm:inline">System Online</span>
           </div>
         ) : (
-          <div className="flex items-center space-x-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-[#1A090B] text-[#EF3340] border border-[#EF3340]/60">
-            <Shield className="w-3.5 h-3.5 text-[#EF3340]" />
-            <span>Gateway Offline</span>
-          </div>
-        )}
-
-        {providerStatus && (
-          <button
-            type="button"
-            onClick={onNavigateSettings}
-            title="View AI provider settings"
-            className="hidden sm:inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-full text-xs bg-[#0E0E10] text-[#D4D4D8] border border-[#26262B] hover:border-[#EF3340]/45 transition"
+          <div
+            className="flex items-center space-x-2 px-3 py-1.5 rounded-full text-xs font-medium bg-[rgba(48,12,18,0.78)] text-[#FF304C] border border-[#FF304C]/60 backdrop-blur-md"
+            title="Backend Security Gateway unreachable"
           >
-            <Box className="w-3.5 h-3.5 text-[#A1A1AA]" />
-            <span className="font-mono text-[11px]">
-              {providerStatus.active_provider}: {providerStatus.active_model}
-            </span>
-          </button>
+            <span className="w-2 h-2 rounded-full bg-[#FF304C]" />
+            <span>System Offline</span>
+          </div>
         )}
 
         <button
           type="button"
+          onClick={onToggleVoiceMute}
+          aria-label={voiceMuted ? 'Unmute assistant voice' : 'Mute assistant voice'}
+          title={voiceMuted ? 'Unmute assistant voice' : 'Mute assistant voice'}
+          className={`w-9 h-9 rounded-full border backdrop-blur-md flex items-center justify-center transition ${
+            voiceMuted
+              ? 'bg-[rgba(45,12,18,0.75)] border-[#FF304C]/55 text-[#FF304C]'
+              : 'bg-[rgba(20,20,28,0.75)] border-white/10 text-[#A7A7B5] hover:text-[#F8F8FA] hover:border-[#FF304C]/45'
+          }`}
+        >
+          {voiceMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenNotifications}
+          aria-label="Security notifications"
+          title="View Security Activity & Notifications"
+          className="relative w-9 h-9 rounded-full bg-[rgba(20,20,28,0.75)] border border-white/10 hover:border-[#FF304C]/45 backdrop-blur-md flex items-center justify-center text-[#A7A7B5] hover:text-[#F8F8FA] transition"
+        >
+          <Bell className="w-4 h-4" />
+          {notificationsCount > 0 && (
+            <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#FF304C] text-[10px] font-bold text-white flex items-center justify-center shadow-[0_0_10px_rgba(255,48,76,0.75)]">
+              {notificationsCount > 9 ? '9+' : notificationsCount}
+            </span>
+          )}
+        </button>
+
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setHelpOpen(!helpOpen)}
+            aria-label="Help and architecture guide"
+            title="How LIVE SECURITY GUARD protects your tools"
+            className="w-9 h-9 rounded-full bg-[rgba(20,20,28,0.75)] border border-white/10 hover:border-[#FF304C]/45 backdrop-blur-md flex items-center justify-center text-[#A7A7B5] hover:text-[#F8F8FA] transition"
+          >
+            <HelpCircle className="w-4 h-4" />
+          </button>
+
+          {helpOpen && (
+            <div className="absolute right-0 mt-2 w-72 p-4 rounded-2xl glass-panel border border-white/15 z-50 text-xs space-y-2 panel-enter">
+              <div className="flex items-center justify-between text-[#F8F8FA] font-semibold">
+                <span>Security Guard Overview</span>
+                <button
+                  type="button"
+                  onClick={() => setHelpOpen(false)}
+                  className="text-[#A7A7B5] hover:text-[#F8F8FA]"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <p className="text-[#A7A7B5] leading-relaxed">
+                Every AI tool call is evaluated independently by the backend Security Gateway under your active Task Contract before execution.
+              </p>
+              <ul className="space-y-1 text-[#A7A7B5] list-disc pl-4">
+                <li>Upload files/images safely as untrusted context</li>
+                <li>Use Mic for speech-to-text & Speak/Mute for voice replies</li>
+                <li>Inspect cryptographic SIP proofs in Evidence</li>
+              </ul>
+            </div>
+          )}
+        </div>
+
+        <button
+          type="button"
           onClick={onNavigateSettings}
-          title="Operator profile & settings"
           aria-label="User profile and settings"
-          className="w-8 h-8 rounded-full bg-[#101012] border border-[#2A2A30] hover:border-[#EF3340]/55 flex items-center justify-center text-[#D4D4D8] hover:text-[#F5F5F5] transition"
+          title="Operator profile & settings"
+          className="w-9 h-9 rounded-full bg-[rgba(20,20,28,0.75)] border border-white/10 hover:border-[#FF304C]/55 backdrop-blur-md flex items-center justify-center text-[#F8F8FA] transition"
         >
           <User className="w-4 h-4" />
         </button>

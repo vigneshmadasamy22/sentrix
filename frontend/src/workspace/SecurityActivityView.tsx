@@ -44,18 +44,20 @@ export const SecurityActivityView: React.FC = () => {
   });
 
   const badgeStyle = (d: string) => {
-    if (d === 'ALLOW') return 'bg-[#171717] text-[#F5F5F5] border-[#2E2E35]';
-    return 'bg-[#EF3340]/15 text-[#EF3340] border-[#EF3340]/45';
+    if (d === 'ALLOW') return 'bg-white/[0.06] text-[#F8F8FA] border-white/15';
+    return 'bg-[rgba(255,48,76,0.16)] text-[#FF8C9A] border-[#FF304C]/50';
   };
 
   return (
-    <div className="space-y-5 max-w-6xl mx-auto">
-      <div className="p-5 rounded-2xl bg-[#101010] border border-[#242429] flex flex-wrap items-center justify-between gap-4">
+    <div className="space-y-5 max-w-6xl mx-auto panel-enter">
+      <div className="glass-panel rounded-[26px] p-5 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center space-x-3">
-          <ShieldAlert className="w-5 h-5 text-[#EF3340]" />
+          <div className="w-9 h-9 rounded-2xl bg-[rgba(255,48,76,0.14)] border border-[#FF304C]/50 flex items-center justify-center">
+            <ShieldAlert className="w-4 h-4 text-[#FF304C]" />
+          </div>
           <div>
-            <h2 className="text-base font-semibold text-[#F5F5F5]">Security Activity</h2>
-            <p className="text-xs text-[#A1A1AA]">
+            <h2 className="text-base font-semibold text-[#F8F8FA]">Security Activity</h2>
+            <p className="text-xs text-[#A7A7B5]">
               Gateway decisions, verified resource state evidence, and hash-chain integrity checks.
             </p>
           </div>
@@ -65,7 +67,7 @@ export const SecurityActivityView: React.FC = () => {
           <button
             type="button"
             onClick={loadActivity}
-            className="inline-flex items-center space-x-1.5 px-3 py-2 rounded-xl text-xs bg-[#171717] text-[#A1A1AA] border border-[#26262B] hover:text-[#F5F5F5] transition"
+            className="inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-full text-xs bg-white/[0.05] text-[#A7A7B5] border border-white/15 hover:text-[#F8F8FA] transition"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             <span>Refresh</span>
@@ -73,7 +75,7 @@ export const SecurityActivityView: React.FC = () => {
           <button
             type="button"
             onClick={handleVerifyAudit}
-            className="inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-xl text-xs font-medium bg-[#EF3340] text-white hover:bg-[#D92B38] transition"
+            className="inline-flex items-center space-x-1.5 px-4 py-2 rounded-full text-xs font-medium bg-gradient-to-br from-[#FF304C] to-[#C81632] text-white shadow-red-glow hover:opacity-95 transition"
           >
             <ShieldCheck className="w-4 h-4" />
             <span>Verify Audit Chain</span>
@@ -83,16 +85,16 @@ export const SecurityActivityView: React.FC = () => {
 
       {auditResult && (
         <div
-          className={`p-3.5 rounded-xl border text-xs font-mono flex items-center space-x-2.5 ${
+          className={`p-3.5 rounded-2xl border text-xs font-mono flex items-center space-x-2.5 backdrop-blur-xl ${
             auditResult.is_valid
-              ? 'bg-[#101010] border-[#2E2E35] text-[#F5F5F5]'
-              : 'bg-[#171717] border-[#EF3340]/50 text-[#EF3340]'
+              ? 'glass-panel text-[#F8F8FA]'
+              : 'glass-panel-red text-[#FFD6DC]'
           }`}
         >
           {auditResult.is_valid ? (
-            <CheckCircle2 className="w-4 h-4 text-[#F5F5F5]" />
+            <CheckCircle2 className="w-4 h-4 text-[#F8F8FA]" />
           ) : (
-            <XCircle className="w-4 h-4 text-[#EF3340]" />
+            <XCircle className="w-4 h-4 text-[#FF304C]" />
           )}
           <span>
             {auditResult.is_valid
@@ -103,22 +105,22 @@ export const SecurityActivityView: React.FC = () => {
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        <div className="lg:col-span-2 p-5 rounded-2xl bg-[#101010] border border-[#242429] space-y-4">
+        <div className="lg:col-span-2 glass-panel p-5 rounded-[26px] space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="relative flex-1 min-w-[200px]">
-              <Search className="w-3.5 h-3.5 text-[#71717A] absolute left-3 top-2.5" />
+              <Search className="w-3.5 h-3.5 text-[#8A8A9A] absolute left-3.5 top-2.5" />
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search tool, action ID, operation, reason..."
-                className="w-full pl-9 pr-3 py-2 rounded-xl bg-[#050505] border border-[#26262B] focus:border-[#EF3340]/70 text-xs text-[#F5F5F5] focus:outline-none"
+                className="w-full pl-9 pr-3 py-2 rounded-2xl bg-white/[0.04] border border-white/15 focus:border-[#FF304C]/70 text-xs text-[#F8F8FA] focus:outline-none"
               />
             </div>
 
             <select
               value={decisionFilter}
               onChange={(e) => setDecisionFilter(e.target.value)}
-              className="px-3 py-2 rounded-xl bg-[#050505] border border-[#26262B] text-xs text-[#F5F5F5] focus:outline-none"
+              className="px-3.5 py-2 rounded-2xl bg-[#101116] border border-white/15 text-xs text-[#F8F8FA] focus:outline-none focus:border-[#FF304C]/70"
             >
               <option value="">All Decisions</option>
               <option value="ALLOW">ALLOW</option>
@@ -128,42 +130,42 @@ export const SecurityActivityView: React.FC = () => {
           </div>
 
           {loading ? (
-            <div className="text-xs text-[#71717A] py-10 text-center">Loading activity records...</div>
+            <div className="text-xs text-[#8A8A9A] py-10 text-center">Loading activity records...</div>
           ) : filtered.length === 0 ? (
-            <div className="text-xs text-[#71717A] py-10 text-center">No matching security events found.</div>
+            <div className="text-xs text-[#8A8A9A] py-10 text-center">No matching security events found.</div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs font-mono">
                 <thead>
-                  <tr className="text-[#71717A] border-b border-[#1E1E22]">
+                  <tr className="text-[#8A8A9A] border-b border-white/10">
                     <th className="pb-2">Tool / Operation</th>
                     <th className="pb-2">Decision</th>
                     <th className="pb-2">Reason</th>
                     <th className="pb-2">Status</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#18181C]">
+                <tbody className="divide-y divide-white/[0.06]">
                   {filtered.map((r) => (
                     <tr
                       key={r.action_id}
                       onClick={() => setSelected(r)}
                       className={`cursor-pointer transition ${
-                        selected?.action_id === r.action_id ? 'bg-[#171717]' : 'hover:bg-[#141417]'
+                        selected?.action_id === r.action_id ? 'bg-[rgba(255,48,76,0.12)]' : 'hover:bg-white/[0.04]'
                       }`}
                     >
                       <td className="py-2.5 pr-3">
-                        <div className="text-[#F5F5F5] font-semibold">
+                        <div className="text-[#F8F8FA] font-semibold">
                           {r.tool_id}.{r.operation}
                         </div>
-                        <div className="text-[10px] text-[#71717A]">{r.action_id}</div>
+                        <div className="text-[10px] text-[#8A8A9A]">{r.action_id}</div>
                       </td>
                       <td className="py-2.5 pr-3">
                         <span className={`px-2 py-0.5 rounded-full text-[10px] border ${badgeStyle(r.decision)}`}>
                           {r.decision}
                         </span>
                       </td>
-                      <td className="py-2.5 pr-3 text-[#A1A1AA] text-[11px]">{r.reason_code}</td>
-                      <td className="py-2.5 text-[#A1A1AA] text-[11px]">{r.execution_status}</td>
+                      <td className="py-2.5 pr-3 text-[#A7A7B5] text-[11px]">{r.reason_code}</td>
+                      <td className="py-2.5 text-[#A7A7B5] text-[11px]">{r.execution_status}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -172,46 +174,46 @@ export const SecurityActivityView: React.FC = () => {
           )}
         </div>
 
-        <div className="p-5 rounded-2xl bg-[#101010] border border-[#242429] space-y-3 text-xs h-fit">
-          <div className="text-xs font-semibold text-[#F5F5F5]">Event Details & Evidence</div>
+        <div className="glass-panel p-5 rounded-[26px] space-y-3 text-xs h-fit">
+          <div className="text-xs font-semibold text-[#F8F8FA]">Event Details & Evidence</div>
           {!selected ? (
-            <div className="text-[#71717A] py-8 text-center">Select a record to inspect evidence.</div>
+            <div className="text-[#8A8A9A] py-8 text-center">Select a record to inspect evidence.</div>
           ) : (
             <div className="space-y-3 font-mono text-[11px]">
-              <div className="p-3 rounded-xl bg-[#08080A] border border-[#1E1E22] space-y-1.5">
-                <div className="text-[#F5F5F5] font-bold">
+              <div className="p-3 rounded-2xl bg-white/[0.04] border border-white/10 space-y-1.5">
+                <div className="text-[#F8F8FA] font-bold">
                   {selected.tool_id}.{selected.operation}
                 </div>
-                <div className="text-[#A1A1AA]">Task: {selected.task_id}</div>
-                <div className="text-[#A1A1AA]">Policy: {selected.policy_id}</div>
-                <div className="text-[#F5F5F5] font-sans text-xs pt-1">{selected.explanation}</div>
+                <div className="text-[#A7A7B5]">Task: {selected.task_id}</div>
+                <div className="text-[#A7A7B5]">Policy: {selected.policy_id}</div>
+                <div className="text-[#F8F8FA] font-sans text-xs pt-1">{selected.explanation}</div>
               </div>
 
               {selected.evidence && (
-                <div className="p-3 rounded-xl bg-[#08080A] border border-[#26262B] space-y-2">
-                  <div className="text-[#EF3340] font-semibold">
+                <div className="p-3 rounded-2xl bg-white/[0.04] border border-white/10 space-y-2">
+                  <div className="text-[#FF8C9A] font-semibold">
                     SIP Evidence: {selected.evidence.evidence_id}
                   </div>
-                  <div className="text-[#A1A1AA]">
+                  <div className="text-[#A7A7B5]">
                     Adapter Invoked: {selected.evidence.adapter_invoked ? 'YES' : 'NO'}
                   </div>
-                  <div className="text-[#A1A1AA]">
+                  <div className="text-[#A7A7B5]">
                     State Unchanged: {selected.evidence.state_unchanged ? 'TRUE' : 'FALSE'}
                   </div>
                   {selected.evidence.mdc_withheld_fields?.length > 0 && (
-                    <div className="text-[#F5F5F5]">
+                    <div className="text-[#F8F8FA]">
                       MDC Withheld: {selected.evidence.mdc_withheld_fields.join(', ')}
                     </div>
                   )}
                   <div>
-                    <div className="text-[#71717A] text-[10px]">Before State</div>
-                    <pre className="p-2 rounded bg-[#050505] border border-[#1A1A1E] text-[10px] overflow-x-auto text-[#A1A1AA]">
+                    <div className="text-[#8A8A9A] text-[10px]">Before State</div>
+                    <pre className="p-2.5 rounded-xl bg-black/40 border border-white/10 text-[10px] overflow-x-auto text-[#A7A7B5]">
                       {JSON.stringify(selected.evidence.before_state, null, 2)}
                     </pre>
                   </div>
                   <div>
-                    <div className="text-[#71717A] text-[10px]">After State</div>
-                    <pre className="p-2 rounded bg-[#050505] border border-[#1A1A1E] text-[10px] overflow-x-auto text-[#A1A1AA]">
+                    <div className="text-[#8A8A9A] text-[10px]">After State</div>
+                    <pre className="p-2.5 rounded-xl bg-black/40 border border-white/10 text-[10px] overflow-x-auto text-[#A7A7B5]">
                       {JSON.stringify(selected.evidence.after_state, null, 2)}
                     </pre>
                   </div>

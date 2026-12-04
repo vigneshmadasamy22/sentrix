@@ -1,9 +1,11 @@
 import React from 'react';
 import {
   MessageSquare,
-  Wrench,
   ClipboardList,
-  Activity,
+  Wrench,
+  ShieldAlert,
+  FileCheck2,
+  GitBranch,
   Settings,
   PanelLeftClose,
   PanelLeftOpen,
@@ -30,10 +32,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
   pendingApprovalsCount,
 }) => {
   const navItems = [
-    { id: 'workspace', label: 'AI Workspace', icon: MessageSquare },
-    { id: 'tasks', label: 'My Tasks', icon: ClipboardList },
-    { id: 'tools', label: 'Connected Tools', icon: Wrench },
-    { id: 'activity', label: 'Security Activity', icon: Activity },
+    { id: 'workspace', label: 'Chat', icon: MessageSquare },
+    { id: 'tasks', label: 'Tasks', icon: ClipboardList },
+    { id: 'tools', label: 'Tools', icon: Wrench },
+    { id: 'activity', label: 'Security', icon: ShieldAlert },
+    { id: 'evidence', label: 'Evidence', icon: FileCheck2 },
+    { id: 'traces', label: 'Traces', icon: GitBranch },
     { id: 'settings', label: 'Settings', icon: Settings },
   ];
 
@@ -55,22 +59,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
             title={isCollapsed ? item.label : undefined}
             className={`w-full flex items-center ${
               isCollapsed ? 'justify-center px-2' : 'justify-between px-3.5'
-            } py-2.5 rounded-xl text-xs font-medium transition ${
+            } py-2.5 rounded-2xl text-xs font-medium transition ${
               isActive
-                ? 'bg-gradient-to-r from-[#260B0F] to-[#13080A] text-[#F5F5F5] border border-[#EF3340]/60 shadow-[0_0_20px_-6px_rgba(239,51,64,0.45)]'
-                : 'text-[#A1A1AA] hover:text-[#F5F5F5] hover:bg-[#121214]/80 border border-transparent'
+                ? 'bg-[rgba(255,48,76,0.14)] text-[#F8F8FA] border border-[#FF304C]/75 shadow-[0_0_20px_-6px_rgba(255,48,76,0.55)]'
+                : 'text-[#A7A7B5] hover:text-[#F8F8FA] hover:bg-white/[0.04] border border-transparent'
             }`}
           >
             <span className={`flex items-center ${isCollapsed ? '' : 'space-x-3'}`}>
               <Icon
                 strokeWidth={1.75}
-                className={`w-4 h-4 shrink-0 ${isActive ? 'text-[#EF3340]' : 'text-[#A1A1AA]'}`}
+                className={`w-4 h-4 shrink-0 ${isActive ? 'text-[#FF304C]' : 'text-[#A7A7B5]'}`}
               />
               {!isCollapsed && <span>{item.label}</span>}
             </span>
 
             {!isCollapsed && item.id === 'workspace' && pendingApprovalsCount > 0 && (
-              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-[#EF3340]/20 text-[#EF3340] border border-[#EF3340]/45">
+              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-[#FF304C]/20 text-[#FF304C] border border-[#FF304C]/50">
                 {pendingApprovalsCount}
               </span>
             )}
@@ -82,21 +86,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <>
-      {/* Desktop Slim Left Navigation matching reference */}
+      {/* Desktop Tall Frosted Glass Sidebar (10-11% proportional rail) */}
       <aside
-        className={`hidden md:flex flex-col justify-between bg-transparent border-r border-[#181416] shrink-0 transition-all duration-200 ${
-          collapsed ? 'w-16' : 'w-48'
+        className={`hidden md:flex flex-col justify-between glass-panel rounded-[26px] shrink-0 transition-all duration-200 ${
+          collapsed ? 'w-16' : 'w-44 xl:w-[184px]'
         }`}
       >
-        <div className="pt-3">{renderLinks(collapsed)}</div>
+        <div className="pt-2">{renderLinks(collapsed)}</div>
 
-        <div className="p-2.5 flex justify-center">
+        <div className="p-2.5 border-t border-white/[0.06] flex justify-center">
           <button
             type="button"
             onClick={() => setCollapsed(!collapsed)}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            title={collapsed ? 'Expand navigation' : 'Collapse navigation'}
-            className="w-full flex items-center justify-center py-2 rounded-xl text-[#71717A] hover:text-[#F5F5F5] hover:bg-[#141416]/70 transition"
+            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            className="w-full flex items-center justify-center py-2 rounded-xl text-[#A7A7B5] hover:text-[#F8F8FA] hover:bg-white/[0.04] transition"
           >
             {collapsed ? (
               <PanelLeftOpen className="w-4 h-4" />
@@ -110,32 +114,32 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
       </aside>
 
-      {/* Mobile Slide-Over Sidebar */}
+      {/* Mobile Slide-Over Frosted Glass Drawer */}
       {mobileOpen && (
         <div className="fixed inset-0 z-50 md:hidden flex">
           <div
             className="fixed inset-0 bg-black/75 backdrop-blur-xs"
             onClick={() => setMobileOpen(false)}
           />
-          <aside className="relative z-10 w-60 bg-[#0A0A0B] border-r border-[#241618] flex flex-col justify-between h-full">
+          <aside className="relative z-10 w-60 glass-panel rounded-r-[26px] flex flex-col justify-between h-full">
             <div>
-              <div className="h-14 px-4 border-b border-[#1E1E22] flex items-center justify-between">
-                <span className="text-xs font-semibold tracking-wide text-[#F5F5F5]">
-                  LIVE SECURITY GUARD
+              <div className="h-14 px-4 border-b border-white/[0.08] flex items-center justify-between">
+                <span className="text-xs font-semibold tracking-wider text-[#F8F8FA]">
+                  NAVIGATION
                 </span>
                 <button
                   type="button"
                   onClick={() => setMobileOpen(false)}
                   aria-label="Close navigation menu"
-                  className="p-1.5 rounded-lg text-[#A1A1AA] hover:text-[#F5F5F5]"
+                  className="p-1.5 rounded-lg text-[#A7A7B5] hover:text-[#F8F8FA]"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
               {renderLinks(false)}
             </div>
-            <div className="p-4 border-t border-[#1E1E22] text-[11px] text-[#71717A]">
-              Task-scoped AI operations enforced by Security Gateway.
+            <div className="p-4 border-t border-white/[0.06] text-[11px] text-[#A7A7B5]">
+              Independent runtime authorization active.
             </div>
           </aside>
         </div>

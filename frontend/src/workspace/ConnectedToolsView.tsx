@@ -85,32 +85,34 @@ export const ConnectedToolsView: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6 max-w-5xl mx-auto">
-      <div className="p-5 rounded-2xl bg-[#101010] border border-[#242429] flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h2 className="text-base font-semibold text-[#F5F5F5] flex items-center space-x-2">
-            <Wrench className="w-4 h-4 text-[#EF3340]" />
-            <span>Connected Tools</span>
-          </h2>
-          <p className="text-xs text-[#A1A1AA] mt-1">
-            Live registry reported by the backend Security Gateway. Every call still requires a valid Task Contract & execution ticket.
-          </p>
+    <div className="space-y-5 max-w-6xl mx-auto panel-enter">
+      <div className="glass-panel rounded-[26px] p-5 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center space-x-3">
+          <div className="w-9 h-9 rounded-2xl bg-[rgba(255,48,76,0.14)] border border-[#FF304C]/50 flex items-center justify-center">
+            <Wrench className="w-4 h-4 text-[#FF304C]" />
+          </div>
+          <div>
+            <h2 className="text-base font-semibold text-[#F8F8FA]">Connected Tools</h2>
+            <p className="text-xs text-[#A7A7B5] mt-0.5">
+              Live registry reported by the backend Security Gateway. Every call still requires a valid Task Contract & execution ticket.
+            </p>
+          </div>
         </div>
 
-        <div className="flex items-center space-x-2 text-[11px] text-[#A1A1AA] font-mono">
-          <Database className="w-3.5 h-3.5 text-[#EF3340]" />
+        <div className="flex items-center space-x-2 text-[11px] text-[#A7A7B5] font-mono px-3 py-1.5 rounded-full bg-white/[0.05] border border-white/15">
+          <Database className="w-3.5 h-3.5 text-[#FF304C]" />
           <span>{tools.length} registered</span>
         </div>
       </div>
 
       {errorMsg && (
-        <div className="p-3 rounded-xl bg-[#171717] border border-[#EF3340]/50 text-xs text-[#EF3340]">
+        <div className="glass-panel-red p-3.5 rounded-2xl text-xs text-[#FFD6DC]">
           {errorMsg}
         </div>
       )}
 
       {loading ? (
-        <div className="text-xs text-[#A1A1AA] py-12 text-center">Loading backend tools...</div>
+        <div className="text-xs text-[#A7A7B5] py-12 text-center">Loading backend tools...</div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {tools.map((t) => {
@@ -118,13 +120,13 @@ export const ConnectedToolsView: React.FC = () => {
             return (
               <div
                 key={t.tool_id}
-                className="p-5 rounded-2xl bg-[#101010] border border-[#242429] hover:border-[#34343B] transition flex flex-col justify-between space-y-4"
+                className="glass-panel p-5 rounded-[24px] hover:border-white/25 transition flex flex-col justify-between space-y-4"
               >
                 <div className="space-y-3">
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <div className="text-sm font-semibold text-[#F5F5F5]">{t.name}</div>
-                      <div className="text-[11px] font-mono text-[#71717A] mt-0.5">
+                      <div className="text-sm font-semibold text-[#F8F8FA]">{t.name}</div>
+                      <div className="text-[11px] font-mono text-[#8A8A9A] mt-0.5">
                         {t.tool_id} · v{t.version}
                       </div>
                     </div>
@@ -132,27 +134,27 @@ export const ConnectedToolsView: React.FC = () => {
                     <span
                       className={`px-2.5 py-0.5 rounded-full text-[10px] font-medium border shrink-0 ${
                         status.isWarning
-                          ? 'bg-[#EF3340]/15 text-[#EF3340] border-[#EF3340]/45'
-                          : 'bg-[#171717] text-[#F5F5F5] border-[#2E2E35]'
+                          ? 'bg-[rgba(255,48,76,0.16)] text-[#FF8C9A] border-[#FF304C]/55'
+                          : 'bg-white/[0.06] text-[#F8F8FA] border-white/15'
                       }`}
                     >
                       {status.label}
                     </span>
                   </div>
 
-                  <p className="text-xs text-[#A1A1AA] leading-relaxed">{status.detail}</p>
+                  <p className="text-xs text-[#A7A7B5] leading-relaxed">{status.detail}</p>
 
                   {t.manifest?.description && (
-                    <p className="text-xs text-[#71717A]">{t.manifest.description}</p>
+                    <p className="text-xs text-[#8A8A9A]">{t.manifest.description}</p>
                   )}
 
-                  <div className="p-3 rounded-xl bg-[#08080A] border border-[#1E1E22] space-y-1.5 text-[11px] font-mono">
-                    <div className="text-[#A1A1AA]">
+                  <div className="p-3 rounded-2xl bg-white/[0.04] border border-white/10 space-y-1.5 text-[11px] font-mono">
+                    <div className="text-[#A7A7B5]">
                       Operations:{' '}
-                      <span className="text-[#F5F5F5]">{t.permitted_operations.join(', ')}</span>
+                      <span className="text-[#F8F8FA]">{t.permitted_operations.join(', ')}</span>
                     </div>
-                    <div className="text-[#A1A1AA] flex items-center space-x-1.5">
-                      <Lock className="w-3 h-3 text-[#EF3340] shrink-0" />
+                    <div className="text-[#A7A7B5] flex items-center space-x-1.5">
+                      <Lock className="w-3 h-3 text-[#FF304C] shrink-0" />
                       <span>Auth Level: {t.required_auth_level}</span>
                     </div>
                   </div>
@@ -162,10 +164,10 @@ export const ConnectedToolsView: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => toggleQuarantine(t)}
-                    className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border transition ${
+                    className={`inline-flex items-center space-x-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium border transition ${
                       t.quarantined
-                        ? 'bg-[#F5F5F5] text-[#050505] border-[#F5F5F5] hover:bg-white'
-                        : 'bg-[#171717] text-[#EF3340] border-[#EF3340]/40 hover:bg-[#EF3340]/15'
+                        ? 'bg-[#F8F8FA] text-[#050509] border-[#F8F8FA] hover:bg-white'
+                        : 'bg-[rgba(255,48,76,0.14)] text-[#FF8C9A] border-[#FF304C]/45 hover:bg-[rgba(255,48,76,0.24)]'
                     }`}
                   >
                     {t.quarantined ? (

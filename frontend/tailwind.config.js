@@ -8,22 +8,20 @@ export default {
     extend: {
       colors: {
         guard: {
-          bg: "#050505",
-          secondary: "#101010",
-          surface: "#171717",
-          surfaceHover: "#1F1F23",
-          border: "#26262B",
-          red: "#EF3340",
-          darkRed: "#A71928",
-          text: "#F5F5F5",
-          muted: "#A1A1AA",
-          dim: "#71717A",
+          bg: "#050509",
+          secondary: "#0E0E14",
+          surface: "rgba(18, 18, 26, 0.72)",
+          red: "#FF304C",
+          crimson: "#E11D48",
+          text: "#F8F8FA",
+          muted: "#A7A7B5",
+          dim: "#6B6B7B",
         },
       },
       boxShadow: {
-        'red-subtle': '0 0 24px -4px rgba(239, 51, 64, 0.22)',
-        'red-focus': '0 0 0 1px rgba(239, 51, 64, 0.45), 0 0 22px -6px rgba(239, 51, 64, 0.25)',
-        'red-shield': '0 0 40px 2px rgba(239, 51, 64, 0.35)',
+        'glass-dark': '0 18px 48px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.06)',
+        'glass-red': '0 18px 44px rgba(0, 0, 0, 0.78), 0 0 28px -8px rgba(255, 48, 76, 0.40), inset 0 1px 0 rgba(255, 160, 175, 0.14)',
+        'red-glow': '0 0 24px -4px rgba(255, 48, 76, 0.45)',
       },
       fontFamily: {
         mono: ['JetBrains Mono', 'Fira Code', 'Consolas', 'monospace'],

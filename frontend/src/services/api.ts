@@ -188,6 +188,20 @@ export const api = {
     return handleJson(res);
   },
 
+  async getRecentWorkspaceEvents(sessionId: string, limit = 25): Promise<any[]> {
+    const res = await fetch(
+      `${BASE_URL}/workspace/events?session_id=${encodeURIComponent(sessionId)}&limit=${limit}`
+    );
+    return handleJson(res);
+  },
+
+  async getTraces(traceId?: string, limit = 80): Promise<any[]> {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (traceId) params.set('trace_id', traceId);
+    const res = await fetch(`${BASE_URL}/traces?${params.toString()}`);
+    return handleJson(res);
+  },
+
   async verifyAuditChain(): Promise<{
     is_valid: boolean;
     verified_records_count: number;

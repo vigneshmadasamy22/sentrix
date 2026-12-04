@@ -93,22 +93,24 @@ export const MyTasksView: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6 max-w-5xl mx-auto">
-      <div className="p-5 rounded-2xl bg-[#101010] border border-[#242429] flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h2 className="text-base font-semibold text-[#F5F5F5] flex items-center space-x-2">
-            <ClipboardCheck className="w-4 h-4 text-[#EF3340]" />
-            <span>My Tasks</span>
-          </h2>
-          <p className="text-xs text-[#A1A1AA] mt-1">
-            Scoped task boundaries enforced independently by the gateway for every AI chat session.
-          </p>
+    <div className="space-y-5 max-w-6xl mx-auto panel-enter">
+      <div className="glass-panel rounded-[26px] p-5 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center space-x-3">
+          <div className="w-9 h-9 rounded-2xl bg-[rgba(255,48,76,0.14)] border border-[#FF304C]/50 flex items-center justify-center">
+            <ClipboardCheck className="w-4 h-4 text-[#FF304C]" />
+          </div>
+          <div>
+            <h2 className="text-base font-semibold text-[#F8F8FA]">My Tasks</h2>
+            <p className="text-xs text-[#A7A7B5] mt-0.5">
+              Scoped task boundaries enforced independently by the gateway for every AI chat session.
+            </p>
+          </div>
         </div>
 
         <button
           type="button"
           onClick={() => setShowCreateForm(!showCreateForm)}
-          className="inline-flex items-center space-x-2 px-3.5 py-2 rounded-xl text-xs font-medium bg-[#EF3340] text-white hover:bg-[#D92B38] transition"
+          className="inline-flex items-center space-x-2 px-4 py-2 rounded-full text-xs font-medium bg-gradient-to-br from-[#FF304C] to-[#C81632] text-white shadow-red-glow hover:opacity-95 transition"
         >
           <Plus className="w-3.5 h-3.5" />
           <span>New Task</span>
@@ -117,7 +119,7 @@ export const MyTasksView: React.FC = () => {
       </div>
 
       {errorMsg && (
-        <div className="p-3 rounded-xl bg-[#171717] border border-[#EF3340]/50 text-xs text-[#EF3340]">
+        <div className="glass-panel-red p-3.5 rounded-2xl text-xs text-[#FFD6DC]">
           {errorMsg}
         </div>
       )}
@@ -125,60 +127,60 @@ export const MyTasksView: React.FC = () => {
       {showCreateForm && (
         <form
           onSubmit={handleCreate}
-          className="p-5 rounded-2xl bg-[#101010] border border-[#26262B] space-y-4"
+          className="glass-panel p-5 rounded-[26px] space-y-4"
         >
-          <div className="text-sm font-semibold text-[#F5F5F5]">Create Scoped Task Contract</div>
+          <div className="text-sm font-semibold text-[#F8F8FA]">Create Scoped Task Contract</div>
 
           <div>
-            <label className="block text-[11px] text-[#A1A1AA] mb-1">Objective</label>
+            <label className="block text-[11px] text-[#A7A7B5] mb-1">Objective</label>
             <input
               value={requestText}
               onChange={(e) => setRequestText(e.target.value)}
-              className="w-full bg-[#050505] border border-[#26262B] focus:border-[#EF3340]/70 rounded-xl px-3.5 py-2 text-xs text-[#F5F5F5] focus:outline-none"
+              className="w-full bg-white/[0.04] border border-white/15 focus:border-[#FF304C]/70 rounded-2xl px-3.5 py-2 text-xs text-[#F8F8FA] focus:outline-none"
             />
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
             <div>
-              <label className="block text-[11px] text-[#A1A1AA] mb-1">Permitted Tools</label>
+              <label className="block text-[11px] text-[#A7A7B5] mb-1">Permitted Tools</label>
               <input
                 value={toolsCsv}
                 onChange={(e) => setToolsCsv(e.target.value)}
-                className="w-full bg-[#050505] border border-[#26262B] rounded-xl px-3 py-2 font-mono text-[#F5F5F5] focus:outline-none focus:border-[#EF3340]/70"
+                className="w-full bg-white/[0.04] border border-white/15 rounded-2xl px-3.5 py-2 font-mono text-[#F8F8FA] focus:outline-none focus:border-[#FF304C]/70"
               />
             </div>
             <div>
-              <label className="block text-[11px] text-[#A1A1AA] mb-1">Permitted Operations</label>
+              <label className="block text-[11px] text-[#A7A7B5] mb-1">Permitted Operations</label>
               <input
                 value={opsCsv}
                 onChange={(e) => setOpsCsv(e.target.value)}
-                className="w-full bg-[#050505] border border-[#26262B] rounded-xl px-3 py-2 font-mono text-[#F5F5F5] focus:outline-none focus:border-[#EF3340]/70"
+                className="w-full bg-white/[0.04] border border-white/15 rounded-2xl px-3.5 py-2 font-mono text-[#F8F8FA] focus:outline-none focus:border-[#FF304C]/70"
               />
             </div>
             <div>
-              <label className="block text-[11px] text-[#A1A1AA] mb-1">Permitted Resources</label>
+              <label className="block text-[11px] text-[#A7A7B5] mb-1">Permitted Resources</label>
               <input
                 value={resourcesCsv}
                 onChange={(e) => setResourcesCsv(e.target.value)}
-                className="w-full bg-[#050505] border border-[#26262B] rounded-xl px-3 py-2 font-mono text-[#F5F5F5] focus:outline-none focus:border-[#EF3340]/70"
+                className="w-full bg-white/[0.04] border border-white/15 rounded-2xl px-3.5 py-2 font-mono text-[#F8F8FA] focus:outline-none focus:border-[#FF304C]/70"
               />
             </div>
             <div>
-              <label className="block text-[11px] text-[#A1A1AA] mb-1">Approved Destinations</label>
+              <label className="block text-[11px] text-[#A7A7B5] mb-1">Approved Destinations</label>
               <input
                 value={destsCsv}
                 onChange={(e) => setDestsCsv(e.target.value)}
-                className="w-full bg-[#050505] border border-[#26262B] rounded-xl px-3 py-2 font-mono text-[#F5F5F5] focus:outline-none focus:border-[#EF3340]/70"
+                className="w-full bg-white/[0.04] border border-white/15 rounded-2xl px-3.5 py-2 font-mono text-[#F8F8FA] focus:outline-none focus:border-[#FF304C]/70"
               />
             </div>
             <div className="md:col-span-2">
-              <label className="block text-[11px] text-[#A1A1AA] mb-1">
+              <label className="block text-[11px] text-[#A7A7B5] mb-1">
                 Data Categories (Minimum Disclosure)
               </label>
               <input
                 value={dataCatsCsv}
                 onChange={(e) => setDataCatsCsv(e.target.value)}
-                className="w-full bg-[#050505] border border-[#26262B] rounded-xl px-3 py-2 font-mono text-[#F5F5F5] focus:outline-none focus:border-[#EF3340]/70"
+                className="w-full bg-white/[0.04] border border-white/15 rounded-2xl px-3.5 py-2 font-mono text-[#F8F8FA] focus:outline-none focus:border-[#FF304C]/70"
               />
             </div>
           </div>
@@ -187,7 +189,7 @@ export const MyTasksView: React.FC = () => {
             <button
               type="submit"
               disabled={creating}
-              className="px-4 py-2 rounded-xl text-xs font-medium bg-[#EF3340] text-white hover:bg-[#D92B38] disabled:opacity-40 transition"
+              className="px-4 py-2 rounded-full text-xs font-medium bg-gradient-to-br from-[#FF304C] to-[#C81632] text-white shadow-red-glow hover:opacity-95 disabled:opacity-40 transition"
             >
               {creating ? 'Creating...' : 'Create Task'}
             </button>
@@ -202,20 +204,20 @@ export const MyTasksView: React.FC = () => {
             <div
               key={t.task_id}
               onClick={() => setSelectedTaskId(t.task_id)}
-              className={`p-4 rounded-2xl border cursor-pointer transition space-y-2 ${
+              className={`p-4 rounded-[22px] border cursor-pointer transition space-y-2 backdrop-blur-xl ${
                 selectedTaskId === t.task_id
-                  ? 'bg-[#171717] border-[#EF3340]/60'
-                  : 'bg-[#101010] border-[#242429] hover:border-[#34343B]'
+                  ? 'glass-panel-red border-[#FF304C]/70'
+                  : 'glass-panel hover:border-white/25'
               }`}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-xs font-semibold text-[#F5F5F5]">{t.task_id}</span>
+                <span className="font-mono text-xs font-semibold text-[#F8F8FA]">{t.task_id}</span>
                 <div className="flex items-center space-x-2">
                   <span
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-medium border ${
+                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-medium border ${
                       t.revoked
-                        ? 'bg-[#EF3340]/15 text-[#EF3340] border-[#EF3340]/45'
-                        : 'bg-[#050505] text-[#F5F5F5] border-[#2E2E35]'
+                        ? 'bg-[rgba(255,48,76,0.18)] text-[#FF8C9A] border-[#FF304C]/55'
+                        : 'bg-white/[0.06] text-[#F8F8FA] border-white/15'
                     }`}
                   >
                     {t.revoked ? 'Revoked' : 'Active'}
@@ -227,15 +229,15 @@ export const MyTasksView: React.FC = () => {
                         ev.stopPropagation();
                         handleRevokeTask(t.task_id);
                       }}
-                      className="px-2 py-0.5 rounded text-[11px] text-[#EF3340] hover:bg-[#EF3340]/15 transition"
+                      className="px-2.5 py-0.5 rounded-full text-[11px] text-[#FF8C9A] hover:bg-[rgba(255,48,76,0.18)] transition"
                     >
                       Revoke
                     </button>
                   )}
                 </div>
               </div>
-              <p className="text-xs text-[#A1A1AA] leading-relaxed">{t.original_request}</p>
-              <div className="text-[11px] font-mono text-[#71717A] flex flex-wrap gap-3">
+              <p className="text-xs text-[#A7A7B5] leading-relaxed">{t.original_request}</p>
+              <div className="text-[11px] font-mono text-[#8A8A9A] flex flex-wrap gap-3">
                 <span>Tools: {t.permitted_tools.join(', ')}</span>
                 <span>Budget: {t.action_count}/{t.action_budget}</span>
               </div>
@@ -244,13 +246,13 @@ export const MyTasksView: React.FC = () => {
         </div>
 
         {/* APE Restrictions */}
-        <div className="p-5 rounded-2xl bg-[#101010] border border-[#242429] space-y-3 h-fit">
-          <div className="text-xs font-semibold text-[#F5F5F5] flex items-center space-x-2">
-            <Lock className="w-3.5 h-3.5 text-[#EF3340]" />
+        <div className="glass-panel p-5 rounded-[26px] space-y-3 h-fit">
+          <div className="text-xs font-semibold text-[#F8F8FA] flex items-center space-x-2">
+            <Lock className="w-3.5 h-3.5 text-[#FF304C]" />
             <span>Persistent Restrictions</span>
           </div>
           {restrictions.length === 0 ? (
-            <div className="text-xs text-[#71717A] py-6 text-center">
+            <div className="text-xs text-[#8A8A9A] py-6 text-center">
               No active restrictions recorded for this task.
             </div>
           ) : (
@@ -258,25 +260,25 @@ export const MyTasksView: React.FC = () => {
               {restrictions.map((r) => (
                 <div
                   key={r.restriction_id}
-                  className="p-3 rounded-xl bg-[#08080A] border border-[#1E1E22] text-xs space-y-1.5"
+                  className="p-3 rounded-2xl bg-white/[0.04] border border-white/10 text-xs space-y-1.5"
                 >
                   <div className="flex items-center justify-between font-mono">
-                    <span className={r.active ? 'text-[#EF3340] font-semibold' : 'text-[#71717A] line-through'}>
+                    <span className={r.active ? 'text-[#FF8C9A] font-semibold' : 'text-[#8A8A9A] line-through'}>
                       {r.tool_id}.{r.normalized_operation}
                     </span>
                     {r.active && (
                       <button
                         type="button"
                         onClick={() => handleRevokeRestriction(r.restriction_id)}
-                        className="text-[10px] text-[#A1A1AA] hover:text-[#F5F5F5] flex items-center space-x-1"
+                        className="text-[10px] text-[#A7A7B5] hover:text-[#F8F8FA] flex items-center space-x-1"
                       >
                         <Trash2 className="w-3 h-3" />
                         <span>Lift</span>
                       </button>
                     )}
                   </div>
-                  <div className="text-[11px] font-mono text-[#71717A]">Target: {r.normalized_target}</div>
-                  <div className="text-[11px] text-[#A1A1AA]">{r.explanation}</div>
+                  <div className="text-[11px] font-mono text-[#8A8A9A]">Target: {r.normalized_target}</div>
+                  <div className="text-[11px] text-[#A7A7B5]">{r.explanation}</div>
                 </div>
               ))}
             </div>
