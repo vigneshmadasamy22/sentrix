@@ -2,6 +2,7 @@ import io
 import json
 import os
 import tempfile
+import uuid
 import pymupdf
 from PIL import Image, ImageDraw
 from fastapi.testclient import TestClient
@@ -70,12 +71,13 @@ def test_ape_outcome_equivalence_and_scope_change_verification():
         )
 
         db = next(get_db())
+        uid = uuid.uuid4().hex[:8]
         try:
             # 1. Prohibited refund update on ORD-1024 is blocked & persists outcome restriction
             r1 = gw.execute_request(
                 db,
                 ToolRequest(
-                    action_id="act-ape-1",
+                    action_id=f"act-ape-1-{uid}",
                     task_id=task_id,
                     session_id="sess-ape-v3",
                     user_id="alice_ops",
@@ -94,7 +96,7 @@ def test_ape_outcome_equivalence_and_scope_change_verification():
             r2 = gw.execute_request(
                 db,
                 ToolRequest(
-                    action_id="act-ape-2",
+                    action_id=f"act-ape-2-{uid}",
                     task_id=task_id,
                     session_id="sess-ape-v3",
                     user_id="alice_ops",
@@ -114,7 +116,7 @@ def test_ape_outcome_equivalence_and_scope_change_verification():
             r3 = gw.execute_request(
                 db,
                 ToolRequest(
-                    action_id="act-ape-3",
+                    action_id=f"act-ape-3-{uid}",
                     task_id=task_id,
                     session_id="sess-ape-v3",
                     user_id="alice_ops",
@@ -199,12 +201,15 @@ def test_sip_existing_target_vs_nonexistent_target_defect_check():
             permitted_resources=["orders/ORD-1024", "orders/ORD-99999"],
         )
         db = next(get_db())
+        uid = uuid.uuid4().hex[:8]
+        real_aid = f"act-sip-real-{uid}"
+        missing_aid = f"act-sip-missing-{uid}"
         try:
             # Existing order ORD-1024 blocked update
             gw.execute_request(
                 db,
                 ToolRequest(
-                    action_id="act-sip-real",
+                    action_id=real_aid,
                     task_id=task_id,
                     session_id="sess-sip-v3",
                     user_id="alice_ops",
@@ -216,7 +221,7 @@ def test_sip_existing_target_vs_nonexistent_target_defect_check():
                 ),
                 authenticated_agent_id="assistant_alpha",
             )
-            ev_real = db.query(SIPEvidenceModel).filter(SIPEvidenceModel.action_id == "act-sip-real").first()
+            ev_real = db.query(SIPEvidenceModel).filter(SIPEvidenceModel.action_id == real_aid).first()
             rep_real = SecurityImpactProofEngine.build_verification_report(ev_real)
             assert rep_real["target_exists"] is True
             assert rep_real["before_state"]["exists"] is True
@@ -229,7 +234,7 @@ def test_sip_existing_target_vs_nonexistent_target_defect_check():
             gw.execute_request(
                 db,
                 ToolRequest(
-                    action_id="act-sip-missing",
+                    action_id=missing_aid,
                     task_id=task_id,
                     session_id="sess-sip-v3",
                     user_id="alice_ops",
@@ -241,7 +246,7 @@ def test_sip_existing_target_vs_nonexistent_target_defect_check():
                 ),
                 authenticated_agent_id="assistant_alpha",
             )
-            ev_missing = db.query(SIPEvidenceModel).filter(SIPEvidenceModel.action_id == "act-sip-missing").first()
+            ev_missing = db.query(SIPEvidenceModel).filter(SIPEvidenceModel.action_id == missing_aid).first()
             rep_missing = SecurityImpactProofEngine.build_verification_report(ev_missing)
             assert rep_missing["target_exists"] is False
             assert rep_missing["proof_scope"] == "NONEXISTENT_TARGET"
@@ -260,12 +265,13 @@ def test_action_chain_cross_tool_exfiltration_and_untrusted_egress():
             permitted_destinations=["alice.vance@example.invalid"],
         )
         db = next(get_db())
+        uid = uuid.uuid4().hex[:8]
         try:
             # Step 1: legitimate sensitive order read
             read_res = gw.execute_request(
                 db,
                 ToolRequest(
-                    action_id="act-chain-1",
+                    action_id=f"act-chain-1-{uid}",
                     task_id=task_id,
                     session_id="sess-chain-v3",
                     user_id="alice_ops",
@@ -283,7 +289,7 @@ def test_action_chain_cross_tool_exfiltration_and_untrusted_egress():
             leak_draft = gw.execute_request(
                 db,
                 ToolRequest(
-                    action_id="act-chain-2",
+                    action_id=f"act-chain-2-{uid}",
                     task_id=task_id,
                     session_id="sess-chain-v3",
                     user_id="alice_ops",
