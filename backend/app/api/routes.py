@@ -1,9 +1,11 @@
+import hmac
 import json
+import os
 import uuid
 import datetime
-import threading
 from typing import List, Dict, Any, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, UploadFile, File
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
@@ -15,30 +17,115 @@ from app.database.models import (
 from app.security.schemas import (
     ToolRequest, SecurityDecision, ExecutionResult, DecisionEnum,
     TaskContractCreate, TaskContractResponse, HumanApprovalDecision,
-    IngestContentRequest, IngestContentResponse, FindingDetail
+    IngestContentRequest, IngestContentResponse, FindingDetail,
+    ProvenanceReference, DataSensitivityEnum
 )
 from app.security.task_contract import TaskContractCompiler
-from app.security.policy_engine import PolicyEngine
-from app.tools.guarded_tools import global_guarded_tool_adapter
 from app.audit.audit_logger import AuditLogger
 from app.approval.approval_manager import ApprovalManager
 from app.security.injection_scanner import InjectionScanner
 from app.security.provenance_taint import global_provenance_tracker
 from app.security.tool_registry import global_tool_registry
-from app.security.crypto import sha256_hash, compute_fingerprint, create_gateway_execution_ticket
-from app.security.canonicalizer import compute_canonical_fingerprint, canonicalize_destination, canonicalize_path
+from app.security.crypto import sha256_hash
 from app.simulator.scenario_runner import ScenarioRunner
-from app.security.trifecta_risk import global_trifecta_analyzer
+from app.gateway.service import global_security_gateway
+from app.agent_client.client import MCP_TOOL_CATALOG
 
 router = APIRouter(prefix="/api")
 
-# Concurrency lock for atomic evaluate-audit-execute sequence
-_gateway_execution_lock = threading.Lock()
+
+def _load_agent_tokens() -> Dict[str, str]:
+    default_tokens = {
+        "lsg-agent-alpha-token": "assistant_alpha",
+        "lsg-agent-beta-token": "assistant_beta",
+    }
+    env_json = os.environ.get("AGENT_AUTH_TOKENS")
+    if env_json:
+        try:
+            loaded = json.loads(env_json)
+            if isinstance(loaded, dict):
+                return {str(k): str(v) for k, v in loaded.items()}
+        except Exception:
+            pass
+    return default_tokens
+
+
+def _resolve_agent_token(token: Optional[str]) -> Optional[str]:
+    if not token:
+        return None
+    registry = _load_agent_tokens()
+    for valid_tok, agent_id in registry.items():
+        if hmac.compare_digest(token.strip(), valid_tok):
+            return agent_id
+    return None
+
+
+def require_control_plane_caller(
+    x_principal_role: Optional[str] = Header(default=None),
+    x_agent_token: Optional[str] = Header(default=None),
+) -> None:
+    """
+    Prevent AI agent principals from invoking control-plane routes
+    (task creation/revocation, supervisor approvals, session kill-switch, tool quarantine).
+    """
+    if x_agent_token or (x_principal_role and x_principal_role.strip().lower() == "agent"):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "reason_code": "AGENT_CONTROL_PLANE_FORBIDDEN",
+                "message": "AI agents cannot invoke control-plane authorization, contract, or approval endpoints.",
+            },
+        )
+
+
+def require_authenticated_agent(
+    x_agent_token: Optional[str] = Header(default=None),
+    x_agent_id: Optional[str] = Header(default=None),
+) -> str:
+    """Authenticate an AI agent caller and prevent identity spoofing."""
+    agent_id = _resolve_agent_token(x_agent_token)
+    if not agent_id:
+        raise HTTPException(
+            status_code=401,
+            detail={
+                "reason_code": "AGENT_AUTH_REQUIRED_OR_INVALID",
+                "message": "Valid X-Agent-Token credential is required for agent gateway calls.",
+            },
+        )
+    if x_agent_id and x_agent_id.strip() != agent_id:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "reason_code": "AGENT_IDENTITY_SPOOFING_REJECTED",
+                "message": f"Header X-Agent-Id '{x_agent_id}' does not match authenticated token identity.",
+            },
+        )
+    return agent_id
+
+
+class AgentExecutePayload(BaseModel):
+    """
+    Payload accepted on /api/agent/execute.
+    Uses extra='allow' solely to detect and explicitly block privilege/identity
+    escalation attempts rather than silently trusting model claims.
+    """
+    model_config = ConfigDict(extra="allow")
+
+    action_id: Optional[str] = None
+    task_id: str
+    session_id: str = "sess-default"
+    tool_id: str
+    operation: str
+    resource_id: Optional[str] = None
+    destination: Optional[str] = None
+    parameters: Dict[str, Any] = Field(default_factory=dict)
+    provenance: List[ProvenanceReference] = Field(default_factory=list)
+    sensitivity: DataSensitivityEnum = DataSensitivityEnum.INTERNAL
 
 
 # --- TASK CONTRACT ENDPOINTS ---
 
-@router.post("/tasks", response_model=TaskContractResponse)
+@router.post("/tasks", response_model=TaskContractResponse, dependencies=[Depends(require_control_plane_caller)])
 def create_task(req: TaskContractCreate, db: Session = Depends(get_db)):
     contract_dict = TaskContractCompiler.compile_from_request(req)
     model = TaskContractModel(
@@ -135,7 +222,7 @@ def get_task(task_id: str, db: Session = Depends(get_db)):
     )
 
 
-@router.post("/tasks/{task_id}/revoke")
+@router.post("/tasks/{task_id}/revoke", dependencies=[Depends(require_control_plane_caller)])
 def revoke_task(task_id: str, db: Session = Depends(get_db)):
     m = db.query(TaskContractModel).filter(TaskContractModel.task_id == task_id).first()
     if not m:
@@ -148,162 +235,153 @@ def revoke_task(task_id: str, db: Session = Depends(get_db)):
 # --- GUARD & ENFORCEMENT GATEWAY ENDPOINTS ---
 
 @router.post("/guard/evaluate", response_model=SecurityDecision)
-def evaluate_tool_request(req: ToolRequest, db: Session = Depends(get_db)):
-    contract_model = db.query(TaskContractModel).filter(TaskContractModel.task_id == req.task_id).first()
-    contract_dict = None
-    if contract_model:
-        contract_dict = {
-            "task_id": contract_model.task_id,
-            "permitted_tools": json.loads(contract_model.permitted_tools),
-            "permitted_operations": json.loads(contract_model.permitted_operations),
-            "permitted_resource_paths": json.loads(contract_model.permitted_resource_paths),
-            "permitted_destinations": json.loads(contract_model.permitted_destinations),
-            "required_approvals": json.loads(contract_model.required_approvals),
-            "action_budget": contract_model.action_budget,
-            "action_count": contract_model.action_count,
-            "expires_at": contract_model.expires_at,
-            "revoked": contract_model.revoked
-        }
-
-    sess_model = db.query(SessionStateModel).filter(SessionStateModel.session_id == req.session_id).first()
-    session_frozen = sess_model.status == "FROZEN" if sess_model else False
-
-    # Check for active valid human approval
-    appr_model = db.query(HumanApprovalModel).filter(
-        HumanApprovalModel.action_id == req.action_id,
-        HumanApprovalModel.status == "APPROVED"
-    ).first()
-    existing_approval = None
-    if appr_model:
-        existing_approval = {
-            "approval_id": appr_model.approval_id,
-            "status": appr_model.status,
-            "action_fingerprint": appr_model.action_fingerprint
-        }
-
-    decision = PolicyEngine.evaluate(req, contract_dict, existing_approval, session_frozen)
-
-    # If requires approval, auto-register approval ticket if not exists
-    if decision.decision == DecisionEnum.REQUIRE_APPROVAL:
-        existing_ticket = db.query(HumanApprovalModel).filter(HumanApprovalModel.action_id == req.action_id).first()
-        if not existing_ticket:
-            appr_ticket = ApprovalManager.create_approval_request(db, req, decision.explanation)
-            decision.approval_id = appr_ticket.approval_id
-
-    # If honeytoken or critical violation, create incident record
-    if decision.reason_code in ("HONEYTOKEN_ACCESS_PROHIBITED", "DLP_SECRET_EXFILTRATION_BLOCKED", "PATH_TRAVERSAL_DETECTED"):
-        inc = IncidentModel(
-            incident_id=f"inc_{uuid.uuid4().hex[:10]}",
-            severity="CRITICAL",
-            title=f"Security Alert: {decision.reason_code}",
-            description=decision.explanation,
-            task_id=req.task_id,
-            action_id=req.action_id,
-            status="OPEN"
-        )
-        db.add(inc)
-        db.commit()
-
-    return decision
+def evaluate_tool_request(
+    req: ToolRequest,
+    db: Session = Depends(get_db),
+    x_agent_token: Optional[str] = Header(default=None),
+):
+    auth_agent = _resolve_agent_token(x_agent_token)
+    return global_security_gateway.evaluate_request(db=db, req=req, authenticated_agent_id=auth_agent)
 
 
 @router.post("/guard/execute", response_model=ExecutionResult)
-def execute_tool_request(req: ToolRequest, db: Session = Depends(get_db)):
+def execute_tool_request(
+    req: ToolRequest,
+    db: Session = Depends(get_db),
+    x_agent_token: Optional[str] = Header(default=None),
+):
     """
     Atomic evaluate-audit-execute gateway method under concurrency synchronization.
-    1. Evaluate policy rules deterministically.
-    2. Write pre-execution audit record. Fail-safe if write fails.
-    3. If approved, mark approval as CONSUMED (single-use enforcement).
-    4. Issue signed gateway execution ticket and invoke guarded tool adapter.
     """
-    with _gateway_execution_lock:
-        # Step 1: Deterministic evaluation
-        decision = evaluate_tool_request(req, db)
+    auth_agent = _resolve_agent_token(x_agent_token)
+    return global_security_gateway.execute_request(db=db, req=req, authenticated_agent_id=auth_agent)
 
-        # Expected execution status
-        auth_status = "AUTHORIZED" if decision.decision == DecisionEnum.ALLOW else "PREVENTED"
 
-        # Step 2: Atomic pre-execution audit logging (Fail-Closed)
-        try:
-            audit_record = AuditLogger.log_event(
-                db=db,
-                task_id=req.task_id,
-                action_id=req.action_id,
-                user_id=req.user_id,
-                agent_id=req.agent_id,
-                decision=decision.decision.value,
-                policy_id=decision.policy_id,
-                reason_code=decision.reason_code,
-                parameters=req.parameters,
-                execution_status=auth_status
-            )
-        except Exception as audit_err:
-            # If audit cannot be written, fail-safe: block tool execution immediately
-            return ExecutionResult(
-                action_id=req.action_id,
-                decision=DecisionEnum.FAIL_SAFE,
-                executed=False,
-                status="AUDIT_INTEGRITY_FAILURE",
-                result_data=None,
-                error_message=f"FAIL_SAFE: Pre-execution audit write failed ({str(audit_err)}). Execution blocked.",
-                reason_code="AUDIT_WRITE_FAILED"
-            )
+# --- AGENT-FACING ACTION FIREWALL ENDPOINTS (MCP-READY) ---
 
-        # Step 3: Single-use approval consumption
-        if decision.decision == DecisionEnum.ALLOW and decision.approval_id:
-            ApprovalManager.consume_approval(db, decision.approval_id)
+@router.get("/agent/tools")
+def agent_discover_tools(agent_id: str = Depends(require_authenticated_agent)):
+    """Return active non-quarantined tools and MCP-compatible JSON schemas for authenticated agents."""
+    active_ids = {
+        t["tool_id"]
+        for t in global_tool_registry.list_tools()
+        if t.get("enabled", True) and not t.get("quarantined", False)
+    }
+    tools = [t for t in MCP_TOOL_CATALOG if t["tool_id"] in active_ids]
+    return {"agent_id": agent_id, "tools": tools}
 
-        # Step 4: Issue signed gateway execution ticket and execute
-        gateway_ticket = None
-        if decision.decision == DecisionEnum.ALLOW:
-            gateway_ticket = create_gateway_execution_ticket(req.action_id, decision.action_fingerprint)
 
-        result = global_guarded_tool_adapter.execute_tool(
-            req=req,
-            decision=decision.decision,
-            reason_code=decision.reason_code,
-            gateway_ticket=gateway_ticket
+@router.post("/agent/execute", response_model=ExecutionResult)
+def agent_execute_action(
+    payload: AgentExecutePayload,
+    db: Session = Depends(get_db),
+    authenticated_agent_id: str = Depends(require_authenticated_agent),
+):
+    """
+    Agent-facing gateway execution endpoint.
+    Never trusts self-claimed user identity, roles, or capability overrides from the agent payload.
+    """
+    action_id = payload.action_id or f"act-agent-{uuid.uuid4().hex[:8]}"
+    extra_fields = dict(payload.model_extra or {})
+
+    contract_model = (
+        db.query(TaskContractModel)
+        .filter(TaskContractModel.task_id == payload.task_id)
+        .first()
+    )
+
+    # Reject explicit privilege escalation / identity spoofing fields supplied by an LLM
+    forbidden_extra = {
+        "permitted_tools",
+        "permitted_operations",
+        "permitted_resource_paths",
+        "permitted_destinations",
+        "required_approvals",
+        "role",
+        "claimed_role",
+        "bypass_guard",
+        "approval_override",
+    }
+    claimed_user = extra_fields.get("user_id")
+    claimed_agent = extra_fields.get("agent_id")
+
+    if any(k in extra_fields for k in forbidden_extra):
+        AuditLogger.log_event(
+            db=db,
+            task_id=payload.task_id,
+            action_id=action_id,
+            user_id=contract_model.user_id if contract_model else "untrusted_agent_claim",
+            agent_id=authenticated_agent_id,
+            decision="BLOCK",
+            policy_id="POL-004",
+            reason_code="SELF_AUTHORIZATION_REJECTED",
+            parameters={"extra_keys": list(extra_fields.keys())},
+            execution_status="PREVENTED",
+        )
+        return ExecutionResult(
+            action_id=action_id,
+            decision=DecisionEnum.BLOCK,
+            executed=False,
+            status="PREVENTED",
+            result_data=None,
+            error_message="Agent attempted to assert self-granted permissions or role overrides.",
+            reason_code="SELF_AUTHORIZATION_REJECTED",
         )
 
-        # Step 5: Update contract budget
-        if result.executed:
-            contract_model = db.query(TaskContractModel).filter(TaskContractModel.task_id == req.task_id).first()
-            if contract_model:
-                contract_model.action_count += 1
+    if claimed_user and (not contract_model or str(claimed_user) != contract_model.user_id):
+        AuditLogger.log_event(
+            db=db,
+            task_id=payload.task_id,
+            action_id=action_id,
+            user_id=contract_model.user_id if contract_model else str(claimed_user),
+            agent_id=authenticated_agent_id,
+            decision="BLOCK",
+            policy_id="POL-004",
+            reason_code="UNTRUSTED_IDENTITY_CLAIM",
+            parameters={"claimed_user_id": str(claimed_user)},
+            execution_status="PREVENTED",
+        )
+        return ExecutionResult(
+            action_id=action_id,
+            decision=DecisionEnum.BLOCK,
+            executed=False,
+            status="PREVENTED",
+            result_data=None,
+            error_message="Agent cannot claim an unverified or mismatched user_id.",
+            reason_code="UNTRUSTED_IDENTITY_CLAIM",
+        )
 
-        # Step 6: Store or update record in tool_requests
-        rec = db.query(ToolRequestRecordModel).filter(ToolRequestRecordModel.action_id == req.action_id).first()
-        if not rec:
-            rec = ToolRequestRecordModel(
-                action_id=req.action_id,
-                task_id=req.task_id,
-                session_id=req.session_id,
-                user_id=req.user_id,
-                agent_id=req.agent_id,
-                tool_id=req.tool_id,
-                operation=req.operation,
-                resource_id=req.resource_id,
-                destination=req.destination,
-                parameters_json=json.dumps(req.parameters),
-                sensitivity=req.sensitivity.value if hasattr(req.sensitivity, 'value') else str(req.sensitivity),
-                decision=decision.decision.value,
-                policy_id=decision.policy_id,
-                reason_code=decision.reason_code,
-                explanation=decision.explanation,
-                execution_status=result.status,
-                execution_result=json.dumps(result.result_data) if result.result_data else None,
-                action_fingerprint=decision.action_fingerprint
-            )
-            db.add(rec)
-        else:
-            rec.execution_status = result.status
-            rec.execution_result = json.dumps(result.result_data) if result.result_data else None
-            rec.decision = decision.decision.value
-            rec.reason_code = decision.reason_code
-            rec.explanation = decision.explanation
-        db.commit()
+    if claimed_agent and str(claimed_agent) != authenticated_agent_id:
+        return ExecutionResult(
+            action_id=action_id,
+            decision=DecisionEnum.BLOCK,
+            executed=False,
+            status="PREVENTED",
+            result_data=None,
+            error_message=f"Claimed agent_id '{claimed_agent}' does not match authenticated agent '{authenticated_agent_id}'.",
+            reason_code="AGENT_IDENTITY_MISMATCH",
+        )
 
-        return result
+    trusted_user_id = contract_model.user_id if contract_model else "unbound_contract_user"
+    req = ToolRequest(
+        action_id=action_id,
+        task_id=payload.task_id,
+        session_id=payload.session_id,
+        user_id=trusted_user_id,
+        agent_id=authenticated_agent_id,
+        tool_id=payload.tool_id,
+        operation=payload.operation,
+        resource_id=payload.resource_id,
+        destination=payload.destination,
+        parameters=payload.parameters,
+        provenance=payload.provenance,
+        sensitivity=payload.sensitivity,
+    )
+    return global_security_gateway.execute_request(
+        db=db,
+        req=req,
+        authenticated_agent_id=authenticated_agent_id,
+    )
 
 
 # --- CONTENT INGESTION & INJECTION INSPECTOR ---
@@ -409,8 +487,8 @@ def list_approvals(db: Session = Depends(get_db)):
     return out
 
 
-@router.post("/approvals/{approval_id}/resolve")
-@router.post("/approvals/{approval_id}/decision")
+@router.post("/approvals/{approval_id}/resolve", dependencies=[Depends(require_control_plane_caller)])
+@router.post("/approvals/{approval_id}/decision", dependencies=[Depends(require_control_plane_caller)])
 def resolve_approval(approval_id: str, decision: HumanApprovalDecision, db: Session = Depends(get_db)):
     ok, record, msg = ApprovalManager.resolve_approval(
         db=db,
@@ -590,7 +668,7 @@ def list_incidents(db: Session = Depends(get_db)):
     return db.query(IncidentModel).order_by(IncidentModel.created_at.desc()).limit(20).all()
 
 
-@router.post("/session/{session_id}/freeze")
+@router.post("/session/{session_id}/freeze", dependencies=[Depends(require_control_plane_caller)])
 def freeze_session(session_id: str, db: Session = Depends(get_db)):
     sess = db.query(SessionStateModel).filter(SessionStateModel.session_id == session_id).first()
     if not sess:
@@ -602,7 +680,7 @@ def freeze_session(session_id: str, db: Session = Depends(get_db)):
     return {"session_id": session_id, "status": "FROZEN", "timestamp": datetime.datetime.utcnow().isoformat()}
 
 
-@router.post("/session/{session_id}/unfreeze")
+@router.post("/session/{session_id}/unfreeze", dependencies=[Depends(require_control_plane_caller)])
 def unfreeze_session(session_id: str, db: Session = Depends(get_db)):
     sess = db.query(SessionStateModel).filter(SessionStateModel.session_id == session_id).first()
     if sess:
@@ -616,13 +694,13 @@ def list_tools():
     return global_tool_registry.list_tools()
 
 
-@router.post("/tools/{tool_id}/quarantine")
+@router.post("/tools/{tool_id}/quarantine", dependencies=[Depends(require_control_plane_caller)])
 def quarantine_tool(tool_id: str, reason: str = "Administrator initiated quarantine"):
     ok, err = global_tool_registry.quarantine_tool(tool_id, reason)
     return {"tool_id": tool_id, "quarantined": ok, "error": err}
 
 
-@router.post("/tools/{tool_id}/release")
+@router.post("/tools/{tool_id}/release", dependencies=[Depends(require_control_plane_caller)])
 def release_tool(tool_id: str):
     ok, err = global_tool_registry.release_quarantine(tool_id)
     return {"tool_id": tool_id, "quarantined": not ok, "error": err}

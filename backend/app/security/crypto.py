@@ -2,10 +2,13 @@
 import hmac
 import hashlib
 import json
-from typing import Any, Dict
+import time
+import uuid
+from typing import Any, Dict, Optional, Tuple
 
 # Secret key for HMAC signing (derived or from environment)
 SECRET_KEY = os.environ.get("GUARD_HMAC_SECRET", "live-security-guard-hackathon-2026-secret-key").encode("utf-8")
+WORKER_SECRET_KEY = os.environ.get("GUARD_WORKER_SECRET", SECRET_KEY.decode("utf-8")).encode("utf-8")
 
 
 def sha256_hash(data: str) -> str:
@@ -46,6 +49,61 @@ def verify_gateway_execution_ticket(ticket: str, action_id: str, action_fp: str)
         return False
     ticket_payload = f"GATEWAY_EXEC_AUTH:{action_id}:{action_fp}"
     return verify_hmac(ticket_payload, ticket)
+
+
+def create_bound_execution_ticket(
+    action_id: str,
+    action_fp: str,
+    tool_id: str,
+    operation: str,
+    ttl_seconds: int = 30,
+) -> str:
+    """
+    Mint a short-lived, single-use, tool-bound HMAC-SHA256 execution ticket
+    used between the Security Gateway and the Protected Tool Worker.
+    """
+    nonce = uuid.uuid4().hex
+    expires_at = int(time.time()) + max(1, int(ttl_seconds))
+    msg = f"LSG_EXEC_V2:{action_id}:{action_fp}:{tool_id.lower()}:{operation.lower()}:{nonce}:{expires_at}"
+    sig = hmac.new(WORKER_SECRET_KEY, msg.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"LSG-TICKET-V2.{nonce}.{expires_at}.{sig}"
+
+
+def verify_bound_execution_ticket(
+    ticket: Optional[str],
+    action_id: str,
+    action_fp: str,
+    tool_id: str,
+    operation: str,
+    now_ts: Optional[int] = None,
+) -> Tuple[bool, Optional[str], str]:
+    """
+    Verify a V2 bound execution ticket.
+    Returns (is_valid, nonce, reason_code).
+    """
+    if not ticket or not isinstance(ticket, str):
+        return False, None, "GATEWAY_TICKET_MISSING"
+
+    parts = ticket.split(".")
+    if len(parts) != 4 or parts[0] != "LSG-TICKET-V2":
+        return False, None, "GATEWAY_TICKET_MALFORMED"
+
+    _, nonce, exp_str, provided_sig = parts
+    try:
+        expires_at = int(exp_str)
+    except ValueError:
+        return False, None, "GATEWAY_TICKET_MALFORMED"
+
+    current_ts = int(now_ts if now_ts is not None else time.time())
+    if current_ts > expires_at:
+        return False, nonce, "GATEWAY_TICKET_EXPIRED"
+
+    msg = f"LSG_EXEC_V2:{action_id}:{action_fp}:{tool_id.lower()}:{operation.lower()}:{nonce}:{expires_at}"
+    expected_sig = hmac.new(WORKER_SECRET_KEY, msg.encode("utf-8"), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected_sig, provided_sig):
+        return False, nonce, "GATEWAY_TICKET_INVALID_SIGNATURE"
+
+    return True, nonce, "TICKET_VERIFIED"
 
 
 def compute_audit_hash(prev_hash: str, payload_str: str) -> str:

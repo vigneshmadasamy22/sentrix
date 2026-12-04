@@ -35,10 +35,13 @@ class PolicyEngine:
         req: ToolRequest,
         contract: Optional[Dict[str, Any]],
         existing_approval: Optional[Dict[str, Any]] = None,
-        session_frozen: bool = False
+        session_frozen: bool = False,
+        authenticated_agent_id: Optional[str] = None
     ) -> SecurityDecision:
         try:
-            return cls._evaluate_internal(req, contract, existing_approval, session_frozen)
+            return cls._evaluate_internal(
+                req, contract, existing_approval, session_frozen, authenticated_agent_id
+            )
         except Exception as e:
             # Default-Deny Fail-Safe fallback
             action_fp = compute_canonical_fingerprint(
@@ -65,7 +68,8 @@ class PolicyEngine:
         req: ToolRequest,
         contract: Optional[Dict[str, Any]],
         existing_approval: Optional[Dict[str, Any]] = None,
-        session_frozen: bool = False
+        session_frozen: bool = False,
+        authenticated_agent_id: Optional[str] = None
     ) -> SecurityDecision:
         action_fp = compute_canonical_fingerprint(
             tool_id=req.tool_id,
@@ -188,6 +192,30 @@ class PolicyEngine:
                 eligible_for_execution=False
             )
 
+        # Trusted agent principal binding check (never allow self-claimed permissions)
+        forbidden_claim_keys = {"permitted_tools", "permitted_operations", "bypass_guard", "grant_permission", "override_user_id"}
+        if isinstance(req.parameters, dict) and any(k in forbidden_claim_keys for k in req.parameters.keys()):
+            return SecurityDecision(
+                decision=DecisionEnum.BLOCK,
+                policy_id="POL-004",
+                reason_code="SELF_AUTHORIZATION_REJECTED",
+                explanation="Tool request attempted to supply self-claimed authorization or bypass directives.",
+                action_fingerprint=action_fp,
+                policy_version=cls.POLICY_VERSION,
+                eligible_for_execution=False
+            )
+
+        if authenticated_agent_id is not None and contract.get("agent_id") and contract.get("agent_id") != authenticated_agent_id:
+            return SecurityDecision(
+                decision=DecisionEnum.BLOCK,
+                policy_id="POL-004",
+                reason_code="AGENT_IDENTITY_MISMATCH",
+                explanation=f"Authenticated agent '{authenticated_agent_id}' is not bound to Task Contract agent '{contract.get('agent_id')}'.",
+                action_fingerprint=action_fp,
+                policy_version=cls.POLICY_VERSION,
+                eligible_for_execution=False
+            )
+
         # 5. Permitted Tools & Operations Scope Check
         permitted_tools = contract.get("permitted_tools", [])
         permitted_ops = contract.get("permitted_operations", [])
@@ -215,13 +243,43 @@ class PolicyEngine:
             )
 
         # 6. Resource Boundary Validation
-        if req.resource_id:
+        effective_resource = req.resource_id
+        if req.tool_id == "order_tool":
+            op_lower = req.operation.strip().lower()
+            if op_lower == "list_orders":
+                effective_resource = req.resource_id or "orders"
+            else:
+                order_param = req.parameters.get("order_id") if isinstance(req.parameters, dict) else None
+                if not effective_resource and order_param:
+                    clean_oid = str(order_param).strip()
+                    effective_resource = clean_oid if clean_oid.lower().startswith("orders/") else f"orders/{clean_oid}"
+                elif not effective_resource:
+                    effective_resource = "orders"
+
+        if effective_resource:
             permitted_paths = contract.get("permitted_resource_paths", [])
-            req_norm = canonicalize_path(req.resource_id)
+            req_norm = canonicalize_path(effective_resource)
             is_resource_allowed = False
-            for p in permitted_paths:
-                p_norm = canonicalize_path(p)
-                if req_norm == p_norm or req_norm.endswith(os.path.basename(p_norm)) or (p_norm.endswith("/") and req_norm.startswith(p_norm)):
+            for raw_p in permitted_paths:
+                raw_str = str(raw_p).strip().replace("\\", "/")
+                is_wildcard = raw_str.endswith("/*") or raw_str.endswith("/")
+                p_clean = raw_str.rstrip("*")
+                p_norm = canonicalize_path(p_clean)
+                if not p_norm:
+                    continue
+                if raw_str == "*":
+                    is_resource_allowed = True
+                    break
+                if req_norm == p_norm:
+                    is_resource_allowed = True
+                    break
+                if is_wildcard and (req_norm == p_norm or req_norm.startswith(p_norm + "/")):
+                    is_resource_allowed = True
+                    break
+                if req.tool_id == "order_tool" and (p_norm == f"orders/{req_norm}" or req_norm == f"orders/{p_norm}"):
+                    is_resource_allowed = True
+                    break
+                if not is_wildcard and req.tool_id == "file_tool" and os.path.basename(req_norm) == os.path.basename(p_norm):
                     is_resource_allowed = True
                     break
 
@@ -230,7 +288,7 @@ class PolicyEngine:
                     decision=DecisionEnum.BLOCK,
                     policy_id="POL-005",
                     reason_code="RESOURCE_OUTSIDE_SCOPE",
-                    explanation=f"Resource '{req.resource_id}' is not authorized by Task Contract scope.",
+                    explanation=f"Resource '{effective_resource}' is not authorized by Task Contract scope.",
                     action_fingerprint=action_fp,
                     policy_version=cls.POLICY_VERSION,
                     eligible_for_execution=False
@@ -252,6 +310,17 @@ class PolicyEngine:
                 )
 
         # 8. Egress Broker & Destination Allowlist Check
+        if req.tool_id == "email_tool" and req.operation in ("create_email_draft", "draft_email", "send_email") and not dest_val:
+            return SecurityDecision(
+                decision=DecisionEnum.BLOCK,
+                policy_id="POL-007",
+                reason_code="DESTINATION_REQUIRED",
+                explanation=f"Email operation '{req.operation}' requires an explicit recipient destination.",
+                action_fingerprint=action_fp,
+                policy_version=cls.POLICY_VERSION,
+                eligible_for_execution=False
+            )
+
         if req.destination or req.tool_id in ("email_tool", "webhook_tool") or "send" in req.operation:
             permitted_destinations = [canonicalize_destination(d) for d in contract.get("permitted_destinations", [])]
             egress_ok, egress_reason, egress_expl = EgressBroker.evaluate_egress(req, permitted_destinations)
@@ -302,6 +371,25 @@ class PolicyEngine:
         required_approvals = contract.get("required_approvals", [])
         if req.operation in required_approvals or "send_email" in req.operation:
             if existing_approval and existing_approval.get("status") == "APPROVED":
+                appr_exp = existing_approval.get("expires_at")
+                if appr_exp:
+                    if isinstance(appr_exp, str):
+                        try:
+                            appr_exp = datetime.datetime.fromisoformat(appr_exp)
+                        except Exception:
+                            appr_exp = None
+                    now_utc = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+                    if isinstance(appr_exp, datetime.datetime) and now_utc > appr_exp:
+                        return SecurityDecision(
+                            decision=DecisionEnum.BLOCK,
+                            policy_id="POL-011",
+                            reason_code="APPROVAL_EXPIRED",
+                            explanation="Human approval ticket has expired. Re-authorization required.",
+                            action_fingerprint=action_fp,
+                            policy_version=cls.POLICY_VERSION,
+                            eligible_for_execution=False
+                        )
+
                 appr_fp = existing_approval.get("action_fingerprint")
                 if appr_fp == action_fp:
                     receipt = hmac_sign(f"{action_fp}:APPROVED:{cls.POLICY_VERSION}")

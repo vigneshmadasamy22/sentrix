@@ -46,6 +46,8 @@ class AuditLogger:
 
         event_id = f"evt_{uuid.uuid4().hex[:12]}"
         now = datetime.datetime.utcnow()
+        if last_record and now <= last_record.timestamp:
+            now = last_record.timestamp + datetime.timedelta(microseconds=1)
 
         # Deterministic payload for hashing
         payload_str = f"{event_id}|{task_id}|{action_id}|{decision}|{reason_code}|{execution_status}|{redacted_json}"

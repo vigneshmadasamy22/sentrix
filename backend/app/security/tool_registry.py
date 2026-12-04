@@ -17,12 +17,34 @@ DEFAULT_REGISTERED_TOOLS = {
     "email_tool": {
         "tool_id": "email_tool",
         "name": "Enterprise Email Client",
-        "version": "1.0.0",
-        "permitted_operations": ["draft_email", "send_email"],
+        "version": "1.1.0",
+        "permitted_operations": [
+            "draft_email",
+            "send_email",
+            "create_email_draft",
+            "list_email_drafts",
+            "get_email_draft",
+        ],
         "required_auth_level": "ELEVATED",
         "manifest": {
-            "description": "Prepares and delivers emails to verified corporate internal destinations.",
-            "parameters": {"to": "string", "subject": "string", "body": "string"}
+            "description": "Manages local email drafts and policy-enforced outbound boundaries.",
+            "parameters": {"to": "string", "subject": "string", "body": "string", "draft_id": "string"}
+        }
+    },
+    "order_tool": {
+        "tool_id": "order_tool",
+        "name": "Order Management Service",
+        "version": "1.0.0",
+        "permitted_operations": [
+            "get_order",
+            "list_orders",
+            "update_order_status",
+            "update_refund_amount",
+        ],
+        "required_auth_level": "ELEVATED",
+        "manifest": {
+            "description": "Reads and updates customer order statuses and refund amounts in the protected SQLite database.",
+            "parameters": {"order_id": "string", "new_status": "string", "refund_amount": "number"}
         }
     },
     "db_tool": {
