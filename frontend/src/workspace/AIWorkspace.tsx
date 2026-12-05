@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Send,
   Square,
@@ -62,6 +62,124 @@ function formatBytes(bytes: number): string {
   return `${(bytes / 1024).toFixed(1)} KB`;
 }
 
+interface ChatMessageRowProps {
+  message: ConversationMessage;
+  isSynthesisSupported: boolean;
+  isThisSpeaking: boolean;
+  onSpeakToggle: (message: ConversationMessage, withheldFields: string[]) => void;
+  onInspectTrace: (trace: ToolTraceItem) => void;
+}
+
+const ChatMessageRow: React.FC<ChatMessageRowProps> = memo(
+  ({ message: m, isSynthesisSupported, isThisSpeaking, onSpeakToggle, onInspectTrace }) => {
+    const isUser = m.role === 'user';
+    const messageWithheld = (m.tool_traces || []).flatMap((t) => t.mdc_withheld_fields || []);
+    const hasSecurityTrace = (m.tool_traces || []).some((tr) =>
+      ['BLOCK', 'QUARANTINE', 'FAIL_SAFE', 'REQUIRE_APPROVAL'].includes((tr.decision || '').toUpperCase())
+    );
+
+    return (
+      <div className="space-y-2.5">
+        {isUser ? (
+          <div className="flex items-start justify-end gap-2.5">
+            <div className="max-w-[85%] rounded-[22px] glass-bubble-user px-4 py-3 text-sm text-[#F8F8FA]">
+              <div className="whitespace-pre-wrap text-[13.5px] leading-6">{m.content}</div>
+              {m.attachments && m.attachments.length > 0 && (
+                <div className="mt-2.5 flex flex-wrap gap-1.5">
+                  {m.attachments.map((att) => (
+                    <span
+                      key={att.upload_id}
+                      className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-xl bg-black/35 border border-white/10 text-[11px] text-[#A7A7B5]"
+                    >
+                      <FileText className="w-3 h-3 text-[#FF304C]" />
+                      <span>{att.filename}</span>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="w-7 h-7 rounded-full bg-white/[0.06] border border-white/12 flex items-center justify-center shrink-0 mt-1 text-[#A7A7B5]">
+              <User className="w-3.5 h-3.5" />
+            </div>
+          </div>
+        ) : (
+          <div className="flex items-start gap-2.5">
+            <div className="w-7 h-7 rounded-full bg-[rgba(255,48,76,0.14)] border border-[#FF304C]/45 flex items-center justify-center shrink-0 mt-1">
+              <Bot className="w-3.5 h-3.5 text-[#FF304C]" />
+            </div>
+
+            <div className="flex-1 max-w-[88%] space-y-2">
+              <div
+                className={`rounded-[22px] glass-bubble-ai px-4 py-3 text-sm text-[#F8F8FA] ${
+                  hasSecurityTrace ? 'border-l-2 border-l-[#FF304C]' : ''
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <span className="text-[11px] font-medium text-[#A7A7B5]">Guard Assistant</span>
+                  {isSynthesisSupported && (
+                    <button
+                      type="button"
+                      onClick={() => onSpeakToggle(m, messageWithheld)}
+                      className={`inline-flex items-center space-x-1 text-[11px] transition ${
+                        isThisSpeaking ? 'text-[#FF304C]' : 'text-[#A7A7B5] hover:text-[#F8F8FA]'
+                      }`}
+                    >
+                      <Volume2 className="w-3 h-3" />
+                      <span>{isThisSpeaking ? 'Stop' : 'Speak'}</span>
+                    </button>
+                  )}
+                </div>
+                <div className="whitespace-pre-wrap text-[13.5px] leading-6 text-[#F8F8FA]">
+                  {m.content}
+                </div>
+              </div>
+
+              {m.tool_traces && m.tool_traces.length > 0 && (
+                <div className="space-y-1.5">
+                  {m.tool_traces.map((tr) => {
+                    const isBlocked = ['BLOCK', 'QUARANTINE', 'FAIL_SAFE'].includes(
+                      (tr.decision || '').toUpperCase()
+                    );
+                    return (
+                      <button
+                        key={tr.action_id}
+                        type="button"
+                        onClick={() => onInspectTrace(tr)}
+                        className={`w-full text-left px-3.5 py-2.5 rounded-2xl border transition flex items-center justify-between gap-2 text-xs ${
+                          isBlocked
+                            ? 'glass-panel-red hover:border-[#FF304C]'
+                            : 'bg-white/[0.04] border-white/[0.08] hover:border-white/20'
+                        }`}
+                      >
+                        <span className="inline-flex items-center space-x-2 min-w-0">
+                          {isBlocked ? (
+                            <ShieldAlert className="w-3.5 h-3.5 text-[#FF304C] shrink-0" />
+                          ) : (
+                            <CheckCircle2 className="w-3.5 h-3.5 text-[#A7A7B5] shrink-0" />
+                          )}
+                          <span className="truncate text-[#F8F8FA]">
+                            {isBlocked
+                              ? `Unauthorized action blocked (${tr.reason_code})`
+                              : `${tr.tool_id}.${tr.operation}`}
+                          </span>
+                        </span>
+                        <span className="inline-flex items-center space-x-1 text-[11px] text-[#A7A7B5] shrink-0">
+                          <span>{isBlocked ? 'Evidence' : tr.executed ? 'Executed' : tr.decision}</span>
+                          <ChevronRight className="w-3 h-3" />
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+);
+
 export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
   sessionId,
   gatewayHealthy,
@@ -78,6 +196,7 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
   const [pendingAttachments, setPendingAttachments] = useState<UploadedFileItem[]>([]);
   const [inputText, setInputText] = useState('');
   const [sending, setSending] = useState(false);
+  const [streamStageLabel, setStreamStageLabel] = useState<string>('Preparing request...');
   const [uploading, setUploading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -332,7 +451,7 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
     }
   };
 
-  const handleInspectTrace = async (trace: ToolTraceItem) => {
+  const handleInspectTrace = useCallback(async (trace: ToolTraceItem) => {
     setSelectedTrace(trace);
     setDrawerOpen(true);
     try {
@@ -342,14 +461,16 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
     } catch {
       setSelectedEvidence(null);
     }
-  };
+  }, [selectedTaskId]);
 
-  const handleCancelRequest = () => {
+  const handleCancelRequest = useCallback(() => {
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;
+    stopVoiceRef.current();
     setSending(false);
+    setStreamStageLabel('Cancelled');
     setErrorMsg('Request cancelled.');
-  };
+  }, []);
 
   const handleSendMessage = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -370,6 +491,7 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
     }
 
     setErrorMsg(null);
+    setStreamStageLabel('Preparing request & contract...');
     setSending(true);
 
     const msgToSend = inputText.trim();
@@ -415,7 +537,19 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
 
     try {
       let streamedReply = '';
+      let flushedReplyLen = 0;
+      let rafId: number | null = null;
       const streamedTraces: ToolTraceItem[] = [];
+
+      const flushStreamedReply = () => {
+        rafId = null;
+        if (streamedReply.length === flushedReplyLen) return;
+        flushedReplyLen = streamedReply.length;
+        const snapshot = streamedReply;
+        setMessages((prev) =>
+          prev.map((m) => (m.message_id === tempAssistantId ? { ...m, content: snapshot } : m))
+        );
+      };
 
       const resp = await api.streamWorkspaceChat(
         {
@@ -425,19 +559,30 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
           attachment_ids: attIds,
         },
         {
+          onStage: (st) => {
+            if (st.label) setStreamStageLabel(st.label);
+          },
           onToken: (delta) => {
+            if (streamedReply.length === 0) {
+              setStreamStageLabel('Streaming response...');
+            }
             streamedReply += delta;
-            setMessages((prev) =>
-              prev.map((m) => (m.message_id === tempAssistantId ? { ...m, content: streamedReply } : m))
-            );
+            if (rafId === null) {
+              rafId = requestAnimationFrame(flushStreamedReply);
+            }
           },
           onToolTrace: (trace) => {
+            if (rafId !== null) {
+              cancelAnimationFrame(rafId);
+              flushStreamedReply();
+            }
             streamedTraces.push(trace);
             setMessages((prev) =>
               prev.map((m) =>
                 m.message_id === tempAssistantId ? { ...m, tool_traces: [...streamedTraces] } : m
               )
             );
+            setStreamStageLabel('Generating response from verified tool output...');
             if (!SHIELD_PRIORITY_STATES.has((securityStageState || 'IDLE') as RobotState)) {
               setSecurityStageState('WORKING');
             }
@@ -448,6 +593,10 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
         },
         controller.signal
       );
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        flushStreamedReply();
+      }
 
       if (resp) {
         setMessages((prev) =>
@@ -470,7 +619,8 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
           })
         );
 
-        await loadTaskContext(selectedTaskId);
+        // Refresh background task/activity state concurrently without delaying UI/voice completion
+        void loadTaskContext(selectedTaskId);
         if (onApprovalsChanged) onApprovalsChanged();
 
         const turnEvents: BackendSecurityEvent[] = resp.security_events || [];
@@ -574,6 +724,21 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
   const handleToggleAutoSpeak = useCallback(() => {
     voice.setAutoSpeak(!voice.autoSpeak);
   }, [voice]);
+
+  const handleMessageSpeakToggle = useCallback(
+    (msg: ConversationMessage, withheld: string[]) => {
+      if (voice.isSpeaking && voice.speakingMessageId === msg.message_id) {
+        voice.stopSpeaking();
+      } else {
+        voice.speakText(msg.content, {
+          messageId: msg.message_id,
+          manualTrigger: true,
+          mdcWithheldFields: withheld,
+        });
+      }
+    },
+    [voice]
+  );
 
   const handleInspectSecurity = useCallback(() => setDrawerOpen(true), []);
   const handleCloseDrawer = useCallback(() => setDrawerOpen(false), []);
@@ -789,122 +954,16 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
             </div>
           )}
 
-          {messages.map((m) => {
-            const isUser = m.role === 'user';
-            const messageWithheld = (m.tool_traces || []).flatMap((t) => t.mdc_withheld_fields || []);
-            const isThisSpeaking = voice.isSpeaking && voice.speakingMessageId === m.message_id;
-            const hasSecurityTrace = (m.tool_traces || []).some((tr) =>
-              ['BLOCK', 'QUARANTINE', 'FAIL_SAFE', 'REQUIRE_APPROVAL'].includes((tr.decision || '').toUpperCase())
-            );
-
-            return (
-              <div key={m.message_id} className="space-y-2.5">
-                {isUser ? (
-                  <div className="flex items-start justify-end gap-2.5">
-                    <div className="max-w-[85%] rounded-[22px] glass-bubble-user px-4 py-3 text-sm text-[#F8F8FA]">
-                      <div className="whitespace-pre-wrap text-[13.5px] leading-6">{m.content}</div>
-                      {m.attachments && m.attachments.length > 0 && (
-                        <div className="mt-2.5 flex flex-wrap gap-1.5">
-                          {m.attachments.map((att) => (
-                            <span
-                              key={att.upload_id}
-                              className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-xl bg-black/35 border border-white/10 text-[11px] text-[#A7A7B5]"
-                            >
-                              <FileText className="w-3 h-3 text-[#FF304C]" />
-                              <span>{att.filename}</span>
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                    <div className="w-7 h-7 rounded-full bg-white/[0.06] border border-white/12 flex items-center justify-center shrink-0 mt-1 text-[#A7A7B5]">
-                      <User className="w-3.5 h-3.5" />
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex items-start gap-2.5">
-                    <div className="w-7 h-7 rounded-full bg-[rgba(255,48,76,0.14)] border border-[#FF304C]/45 flex items-center justify-center shrink-0 mt-1">
-                      <Bot className="w-3.5 h-3.5 text-[#FF304C]" />
-                    </div>
-
-                    <div className="flex-1 max-w-[88%] space-y-2">
-                      <div
-                        className={`rounded-[22px] glass-bubble-ai px-4 py-3 text-sm text-[#F8F8FA] ${
-                          hasSecurityTrace ? 'border-l-2 border-l-[#FF304C]' : ''
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2 mb-1">
-                          <span className="text-[11px] font-medium text-[#A7A7B5]">Guard Assistant</span>
-                          {voice.isSynthesisSupported && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                isThisSpeaking
-                                  ? voice.stopSpeaking()
-                                  : voice.speakText(m.content, {
-                                      messageId: m.message_id,
-                                      manualTrigger: true,
-                                      mdcWithheldFields: messageWithheld,
-                                    })
-                              }
-                              className={`inline-flex items-center space-x-1 text-[11px] transition ${
-                                isThisSpeaking ? 'text-[#FF304C]' : 'text-[#A7A7B5] hover:text-[#F8F8FA]'
-                              }`}
-                            >
-                              <Volume2 className="w-3 h-3" />
-                              <span>{isThisSpeaking ? 'Stop' : 'Speak'}</span>
-                            </button>
-                          )}
-                        </div>
-                        <div className="whitespace-pre-wrap text-[13.5px] leading-6 text-[#F8F8FA]">
-                          {m.content}
-                        </div>
-                      </div>
-
-                      {m.tool_traces && m.tool_traces.length > 0 && (
-                        <div className="space-y-1.5">
-                          {m.tool_traces.map((tr) => {
-                            const isBlocked = ['BLOCK', 'QUARANTINE', 'FAIL_SAFE'].includes(
-                              (tr.decision || '').toUpperCase()
-                            );
-                            return (
-                              <button
-                                key={tr.action_id}
-                                type="button"
-                                onClick={() => handleInspectTrace(tr)}
-                                className={`w-full text-left px-3.5 py-2.5 rounded-2xl border transition flex items-center justify-between gap-2 text-xs ${
-                                  isBlocked
-                                    ? 'glass-panel-red hover:border-[#FF304C]'
-                                    : 'bg-white/[0.04] border-white/[0.08] hover:border-white/20'
-                                }`}
-                              >
-                                <span className="inline-flex items-center space-x-2 min-w-0">
-                                  {isBlocked ? (
-                                    <ShieldAlert className="w-3.5 h-3.5 text-[#FF304C] shrink-0" />
-                                  ) : (
-                                    <CheckCircle2 className="w-3.5 h-3.5 text-[#A7A7B5] shrink-0" />
-                                  )}
-                                  <span className="truncate text-[#F8F8FA]">
-                                    {isBlocked
-                                      ? `Unauthorized action blocked (${tr.reason_code})`
-                                      : `${tr.tool_id}.${tr.operation}`}
-                                  </span>
-                                </span>
-                                <span className="inline-flex items-center space-x-1 text-[11px] text-[#A7A7B5] shrink-0">
-                                  <span>{isBlocked ? 'Evidence' : tr.executed ? 'Executed' : tr.decision}</span>
-                                  <ChevronRight className="w-3 h-3" />
-                                </span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-            );
-          })}
+          {messages.map((m) => (
+            <ChatMessageRow
+              key={m.message_id}
+              message={m}
+              isSynthesisSupported={voice.isSynthesisSupported}
+              isThisSpeaking={voice.isSpeaking && voice.speakingMessageId === m.message_id}
+              onSpeakToggle={handleMessageSpeakToggle}
+              onInspectTrace={handleInspectTrace}
+            />
+          ))}
 
           {pendingTaskApprovals.length > 0 && (
             <div className="p-4 rounded-2xl glass-panel-red space-y-2.5 max-w-[92%]">
@@ -945,9 +1004,9 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
           )}
 
           {sending && (
-            <div className="flex items-center space-x-2.5 text-xs text-[#A7A7B5] pl-9">
+            <div role="status" aria-live="polite" className="flex items-center space-x-2.5 text-xs text-[#A7A7B5] pl-9">
               <span className="w-2 h-2 rounded-full bg-[#FF304C] animate-ping" />
-              <span>Guard Assistant thinking & verifying tool authorization...</span>
+              <span>{streamStageLabel}</span>
             </div>
           )}
 

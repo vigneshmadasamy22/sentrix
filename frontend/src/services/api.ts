@@ -105,6 +105,7 @@ export const api = {
     },
     handlers: {
       onStart?: (meta: { request_id: string; trace_id: string; provider: string; model: string; is_real_ai: boolean }) => void;
+      onStage?: (stage: { stage: string; label?: string }) => void;
       onToken?: (delta: string) => void;
       onToolTrace?: (trace: any) => void;
       onError?: (message: string) => void;
@@ -142,6 +143,7 @@ export const api = {
       if (!trimmed) return;
       const evt = JSON.parse(trimmed);
       if (evt.type === 'start') handlers.onStart?.(evt);
+      else if (evt.type === 'stage') handlers.onStage?.(evt);
       else if (evt.type === 'token' && typeof evt.delta === 'string') handlers.onToken?.(evt.delta);
       else if (evt.type === 'tool_trace' && evt.trace) handlers.onToolTrace?.(evt.trace);
       else if (evt.type === 'error') handlers.onError?.(evt.message || 'Streaming error');

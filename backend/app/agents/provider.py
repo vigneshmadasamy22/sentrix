@@ -6,7 +6,7 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Dict, Iterator, List, Optional, Sequence
 import httpx
 
 
@@ -319,11 +319,116 @@ class BaseLLMProvider:
         messages: List[Dict[str, Any]],
         tools: Optional[List[Dict[str, Any]]],
         image_paths: Optional[List[str]] = None,
+        cancel_event: Optional[threading.Event] = None,
     ) -> Iterator[ProviderStreamChunk]:
+        if cancel_event and cancel_event.is_set():
+            return
         resp = self.generate(messages=messages, tools=tools, image_paths=image_paths)
         if resp.content:
             yield ProviderStreamChunk(delta=resp.content)
         yield ProviderStreamChunk(response=resp)
+
+
+_TOOL_HINT_RE = re.compile(
+    r"(?i)\b(order|ord-|customer|cust-|refund|status|deliver|ship|email|msg-|draft|send|"
+    r"inbox|file|doc|document|report|summary|summarize|calendar|event|evt-|schedule|call|"
+    r"tool|read|list|write|update|create|cancel|attached|attachment|check|look\s*up|find)\b|"
+    r"\.(?:txt|pdf|docx|png|jpg|jpeg|csv|json)\b"
+)
+
+
+_ORDER_DOMAIN_RE = re.compile(r"(?i)\b(?:order|ord-|customer|cust-|refund|delivery|ship)\b")
+_EMAIL_DOMAIN_RE = re.compile(r"(?i)\b(?:email|e-mail|mail|msg-|draft|send|inbox|forward)\b|@")
+_FILE_DOMAIN_RE = re.compile(r"(?i)\b(?:file|doc|document|report|project)\b|\.(?:txt|pdf|docx|csv|json|md)\b")
+_CALENDAR_DOMAIN_RE = re.compile(r"(?i)\b(?:calendar|event|evt-|meeting|schedule)\b")
+
+
+def build_scoped_tools(
+    permitted_tools: Optional[Sequence[str]],
+    user_message: str,
+    has_attachments: bool = False,
+) -> List[Dict[str, Any]]:
+    """
+    Select minimal consistent tool declarations for a turn:
+    - Pure conversational prompts (no attachments & no tool/domain keywords) omit
+      large JSON tool schemas completely (~1,100 prompt tokens saved).
+    - Without attachments, scope to domain-matched families within contract.permitted_tools
+      (all operations per matched family are preserved so gateway policy tests stay intact).
+    - Multi-domain prompts or attachments automatically keep all permitted families.
+    """
+    text = user_message or ""
+    if not has_attachments and not _TOOL_HINT_RE.search(text):
+        return []
+    allowed_families = {t.strip().lower() for t in (permitted_tools or []) if t}
+    if not allowed_families:
+        return list(PROTECTED_AGENT_TOOLS)
+
+    selected_families = set(allowed_families)
+    if not has_attachments:
+        matched_domains: set[str] = set()
+        if _ORDER_DOMAIN_RE.search(text) and "order_tool" in allowed_families:
+            matched_domains.add("order_tool")
+        if _EMAIL_DOMAIN_RE.search(text) and "email_tool" in allowed_families:
+            matched_domains.add("email_tool")
+        if _FILE_DOMAIN_RE.search(text) and "file_tool" in allowed_families:
+            matched_domains.add("file_tool")
+        if _CALENDAR_DOMAIN_RE.search(text) and "calendar_tool" in allowed_families:
+            matched_domains.add("calendar_tool")
+        if matched_domains:
+            selected_families = matched_domains
+
+    scoped = [
+        t for t in PROTECTED_AGENT_TOOLS
+        if t.get("function", {}).get("name", "").split("__", 1)[0].lower() in selected_families
+    ]
+    return scoped or list(PROTECTED_AGENT_TOOLS)
+
+
+def _ollama_runtime_options(
+    messages: List[Dict[str, Any]],
+    *,
+    has_tools: bool,
+    num_predict_override: Optional[int] = None,
+) -> Dict[str, Any]:
+    """
+    Build stable Ollama inference options so warmup and chat requests hit the same
+    slot/KV context without triggering 8.9 GB model reloads mid-session.
+    """
+    base_ctx = int(os.environ.get("OLLAMA_NUM_CTX", "3072"))
+    total_chars = sum(len(str(m.get("content", ""))) for m in messages)
+    num_ctx = max(base_ctx, 8192) if total_chars > 9000 else base_ctx
+
+    default_pred = "256" if has_tools else "384"
+    num_predict = (
+        num_predict_override
+        if num_predict_override is not None
+        else int(os.environ.get("OLLAMA_NUM_PREDICT", default_pred))
+    )
+    opts: Dict[str, Any] = {
+        "num_ctx": num_ctx,
+        "num_predict": num_predict,
+    }
+    raw_threads = os.environ.get("OLLAMA_NUM_THREAD", "6").strip()
+    if raw_threads.isdigit() and int(raw_threads) > 0:
+        opts["num_thread"] = int(raw_threads)
+    return opts
+
+
+def _extract_ollama_timing(data: Dict[str, Any]) -> Dict[str, float]:
+    pe_c = int(data.get("prompt_eval_count") or 0)
+    pe_ms = round((data.get("prompt_eval_duration") or 0) / 1e6, 2)
+    ev_c = int(data.get("eval_count") or 0)
+    ev_ms = round((data.get("eval_duration") or 0) / 1e6, 2)
+    return {
+        "load_ms": round((data.get("load_duration") or 0) / 1e6, 2),
+        "prompt_eval_count": pe_c,
+        "prompt_eval_ms": pe_ms,
+        "prompt_tok_s": round(pe_c / (pe_ms / 1000.0), 2) if pe_ms > 0 else 0.0,
+        "eval_count": ev_c,
+        "eval_ms": ev_ms,
+        "eval_tok_s": round(ev_c / (ev_ms / 1000.0), 2) if ev_ms > 0 else 0.0,
+        "total_ms": round((data.get("total_duration") or 0) / 1e6, 2),
+    }
 
 
 def _parse_tool_calls(raw_tcs: List[Dict[str, Any]]) -> List[ProviderToolCall]:
@@ -382,21 +487,13 @@ class OllamaProvider(BaseLLMProvider):
                 msg_copy["images"] = encoded_images
             ollama_msgs.append(msg_copy)
 
-        num_ctx = int(os.environ.get("OLLAMA_NUM_CTX", "4096"))
-        if sum(len(str(m.get("content", ""))) for m in ollama_msgs) > 10000:
-            num_ctx = max(num_ctx, 8192)
-        num_predict = int(os.environ.get("OLLAMA_NUM_PREDICT", "768"))
-
         payload: Dict[str, Any] = {
             "model": self.model,
             "messages": ollama_msgs,
             "think": os.environ.get("OLLAMA_THINK", "false").lower() == "true",
             "keep_alive": os.environ.get("OLLAMA_KEEP_ALIVE", "30m"),
             "stream": stream,
-            "options": {
-                "num_ctx": num_ctx,
-                "num_predict": num_predict,
-            },
+            "options": _ollama_runtime_options(ollama_msgs, has_tools=bool(tools)),
         }
         if tools:
             payload["tools"] = tools
@@ -416,12 +513,7 @@ class OllamaProvider(BaseLLMProvider):
 
         msg = data.get("message") or {}
         parsed_tcs = _parse_tool_calls(msg.get("tool_calls") or [])
-        timing = {
-            "load_ms": round(data.get("load_duration", 0) / 1e6, 2),
-            "prompt_eval_ms": round(data.get("prompt_eval_duration", 0) / 1e6, 2),
-            "eval_ms": round(data.get("eval_duration", 0) / 1e6, 2),
-            "total_ms": round(data.get("total_duration", 0) / 1e6, 2),
-        }
+        timing = _extract_ollama_timing(data)
         return ProviderResponse(
             content=(msg.get("content") or "").strip(),
             tool_calls=parsed_tcs,
@@ -437,7 +529,10 @@ class OllamaProvider(BaseLLMProvider):
         messages: List[Dict[str, Any]],
         tools: Optional[List[Dict[str, Any]]],
         image_paths: Optional[List[str]] = None,
+        cancel_event: Optional[threading.Event] = None,
     ) -> Iterator[ProviderStreamChunk]:
+        if cancel_event and cancel_event.is_set():
+            return
         payload = self._build_payload(messages, tools, image_paths, stream=True)
         client = _get_shared_http_client()
         content_chunks: List[str] = []
@@ -447,6 +542,8 @@ class OllamaProvider(BaseLLMProvider):
         with client.stream("POST", f"{self.base_url}/api/chat", json=payload) as resp:
             resp.raise_for_status()
             for line in resp.iter_lines():
+                if cancel_event and cancel_event.is_set():
+                    break
                 if not line:
                     continue
                 obj = json.loads(line)
@@ -458,12 +555,7 @@ class OllamaProvider(BaseLLMProvider):
                 if msg.get("tool_calls"):
                     raw_tcs.extend(msg.get("tool_calls") or [])
                 if obj.get("done"):
-                    final_timing = {
-                        "load_ms": round(obj.get("load_duration", 0) / 1e6, 2),
-                        "prompt_eval_ms": round(obj.get("prompt_eval_duration", 0) / 1e6, 2),
-                        "eval_ms": round(obj.get("eval_duration", 0) / 1e6, 2),
-                        "total_ms": round(obj.get("total_duration", 0) / 1e6, 2),
-                    }
+                    final_timing = _extract_ollama_timing(obj)
 
         full_content = "".join(content_chunks).strip()
         parsed_tcs = _parse_tool_calls(raw_tcs)
@@ -771,12 +863,17 @@ class OfflineTestProvider(BaseLLMProvider):
         messages: List[Dict[str, Any]],
         tools: Optional[List[Dict[str, Any]]],
         image_paths: Optional[List[str]] = None,
+        cancel_event: Optional[threading.Event] = None,
     ) -> Iterator[ProviderStreamChunk]:
+        if cancel_event and cancel_event.is_set():
+            return
         resp = self.generate(messages=messages, tools=tools, image_paths=image_paths)
         if resp.content:
             words = resp.content.split(" ")
             step = max(1, len(words) // 4)
             for i in range(0, len(words), step):
+                if cancel_event and cancel_event.is_set():
+                    return
                 piece = " ".join(words[i : i + step])
                 if i + step < len(words):
                     piece += " "
@@ -811,8 +908,8 @@ def _check_ollama_models(base_url: str, ttl_seconds: float = 3.0) -> List[str]:
 
 def warm_up_ollama() -> bool:
     """
-    Preload the selected Ollama model and the 18-tool JSON schema KV prefix
-    with keep_alive enabled so the first user chat avoids cold eval latency.
+    Preload the selected Ollama model with identical slot options (num_ctx, num_thread)
+    and keep_alive enabled so the first user turn avoids cold load/slot-reload penalties.
     """
     if os.environ.get("LSG_DISABLE_WARMUP", "0") == "1" or os.environ.get("PYTEST_CURRENT_TEST"):
         return False
@@ -825,25 +922,24 @@ def warm_up_ollama() -> bool:
     if not models:
         return False
     chosen = ollama_model if ollama_model in models else models[0]
+    warm_msgs = [
+        {"role": "system", "content": "LIVE SECURITY GUARD assistant. Reply concisely."},
+        {"role": "user", "content": "Ready?"},
+    ]
+    warm_tools = build_scoped_tools(["order_tool", "email_tool", "file_tool"], "order")
     try:
         resp = _get_shared_http_client().post(
             f"{ollama_url}/api/chat",
             json={
                 "model": chosen,
-                "messages": [
-                    {"role": "system", "content": "You are LIVE SECURITY GUARD."},
-                    {"role": "user", "content": "Ready?"},
-                ],
-                "tools": PROTECTED_AGENT_TOOLS,
+                "messages": warm_msgs,
+                "tools": warm_tools,
                 "think": os.environ.get("OLLAMA_THINK", "false").lower() == "true",
                 "keep_alive": os.environ.get("OLLAMA_KEEP_ALIVE", "30m"),
                 "stream": False,
-                "options": {
-                    "num_ctx": int(os.environ.get("OLLAMA_NUM_CTX", "4096")),
-                    "num_predict": 1,
-                },
+                "options": _ollama_runtime_options(warm_msgs, has_tools=True, num_predict_override=1),
             },
-            timeout=35.0,
+            timeout=45.0,
         )
         return resp.status_code == 200
     except Exception:

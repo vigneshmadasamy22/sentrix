@@ -1,7 +1,9 @@
 from collections import deque
 import anyio
+import asyncio
 import datetime
 import hmac
+import inspect
 import json
 import os
 import threading
@@ -1022,8 +1024,8 @@ def workspace_chat(req: WorkspaceChatRequest, db: Session = Depends(get_db)):
 
 
 @router.post("/workspace/chat/stream", dependencies=[Depends(enforce_rate_limit)])
-def workspace_chat_stream(req: WorkspaceChatRequest):
-    """Real token-streaming NDJSON endpoint backed by Security Gateway + live LLM."""
+async def workspace_chat_stream(req: WorkspaceChatRequest, request: Request):
+    """Real token-streaming NDJSON endpoint with cooperative client cancellation propagation."""
     stream_db = SessionLocal()
     if not (
         stream_db.query(TaskContractModel.task_id)
@@ -1033,21 +1035,62 @@ def workspace_chat_stream(req: WorkspaceChatRequest):
         stream_db.close()
         raise HTTPException(status_code=404, detail=f"Task Contract '{req.task_id}' not found.")
 
-    def _event_generator():
+    cancel_event = threading.Event()
+    loop = asyncio.get_running_loop()
+    out_q: asyncio.Queue[Optional[str]] = asyncio.Queue(maxsize=256)
+
+    def _produce() -> None:
         try:
-            for item in global_agent_runtime.stream_turn(
-                db=stream_db,
-                session_id=req.session_id,
-                task_id=req.task_id,
-                user_message=req.message,
-                attachment_ids=req.attachment_ids,
-                provider_override=req.provider,
-            ):
-                yield json.dumps(item, default=str) + "\n"
+            call_kwargs: Dict[str, Any] = {
+                "db": stream_db,
+                "session_id": req.session_id,
+                "task_id": req.task_id,
+                "user_message": req.message,
+                "attachment_ids": req.attachment_ids,
+                "provider_override": req.provider,
+            }
+            if "cancel_event" in inspect.signature(global_agent_runtime.stream_turn).parameters:
+                call_kwargs["cancel_event"] = cancel_event
+
+            for item in global_agent_runtime.stream_turn(**call_kwargs):
+                if cancel_event.is_set():
+                    break
+                line = json.dumps(item, default=str) + "\n"
+                fut = asyncio.run_coroutine_threadsafe(out_q.put(line), loop)
+                fut.result(timeout=5.0)
         except Exception as exc:
-            yield json.dumps({"type": "error", "message": str(exc)}) + "\n"
+            err_line = json.dumps({"type": "error", "message": str(exc)}) + "\n"
+            try:
+                asyncio.run_coroutine_threadsafe(out_q.put(err_line), loop).result(timeout=2.0)
+            except Exception:
+                pass
         finally:
             stream_db.close()
+            try:
+                asyncio.run_coroutine_threadsafe(out_q.put(None), loop).result(timeout=2.0)
+            except Exception:
+                pass
+
+    async def _event_generator():
+        worker_task = asyncio.create_task(anyio.to_thread.run_sync(_produce))
+        try:
+            while True:
+                if await request.is_disconnected():
+                    cancel_event.set()
+                    break
+                try:
+                    line = await asyncio.wait_for(out_q.get(), timeout=0.05)
+                except asyncio.TimeoutError:
+                    continue
+                if line is None:
+                    break
+                yield line
+        finally:
+            cancel_event.set()
+            try:
+                await worker_task
+            except Exception:
+                pass
 
     return StreamingResponse(
         _event_generator(),

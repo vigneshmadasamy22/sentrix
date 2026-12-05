@@ -80,6 +80,37 @@ class SecurityTracer:
                 with self._lock:
                     self._spans.append(rec)
 
+    def record_span(
+        self,
+        name: str,
+        trace_id: str,
+        attributes: Optional[Dict[str, Any]] = None,
+        status: str = "OK",
+    ) -> None:
+        """Record a safe OTel span without binding ContextVar across async/generator yields."""
+        span_id = uuid.uuid4().hex[:16]
+        start_ts = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        safe_attrs: Dict[str, Any] = {
+            k: v for k, v in (attributes or {}).items() if k in _SAFE_ATTR_KEYS
+        }
+        otel_span = self._tracer.start_span(name)
+        try:
+            for k, v in safe_attrs.items():
+                if v is not None:
+                    otel_span.set_attribute(k, str(v) if not isinstance(v, (bool, int, float)) else v)
+        finally:
+            otel_span.end()
+        rec = {
+            "trace_id": trace_id,
+            "span_id": span_id,
+            "name": name,
+            "status": status,
+            "attributes": safe_attrs,
+            "timestamp": start_ts,
+        }
+        with self._lock:
+            self._spans.append(rec)
+
     def list_recent_spans(self, trace_id: Optional[str] = None, limit: int = 100) -> List[Dict[str, Any]]:
         with self._lock:
             items = list(self._spans)

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 interface SpeechRecognitionResultEventLike {
   resultIndex: number;
@@ -385,8 +385,7 @@ export function useVoiceAssistant(options?: UseVoiceAssistantOptions) {
           };
 
           utterance.onboundary = () => {
-            if (playbackGenRef.current !== myGen) return;
-            setSpeakingPulse((p) => !p);
+            // Visual pulse driven smoothly by CSS when isSpeaking is true; avoid high-frequency React renders per word
           };
 
           utterance.onend = () => {
@@ -447,28 +446,50 @@ export function useVoiceAssistant(options?: UseVoiceAssistantOptions) {
     };
   }, [clearPauseTimer]);
 
-  return {
-    isRecognitionSupported,
-    isSynthesisSupported,
-    isListening,
-    interimTranscript,
-    micError,
-    setMicError,
-    autoSpeak,
-    setAutoSpeak,
-    muted,
-    setMuted,
-    isSpeaking,
-    speakingMessageId,
-    speakingPulse,
-    speechNotice,
-    setSpeechNotice,
-    availableVoices,
-    selectedVoiceURI,
-    setSelectedVoiceURI,
-    startListening,
-    stopListening,
-    speakText,
-    stopSpeaking,
-  };
+  return useMemo(
+    () => ({
+      isRecognitionSupported,
+      isSynthesisSupported,
+      isListening,
+      interimTranscript,
+      micError,
+      setMicError,
+      autoSpeak,
+      setAutoSpeak,
+      muted,
+      setMuted,
+      isSpeaking,
+      speakingMessageId,
+      speakingPulse,
+      speechNotice,
+      setSpeechNotice,
+      availableVoices,
+      selectedVoiceURI,
+      setSelectedVoiceURI,
+      startListening,
+      stopListening,
+      speakText,
+      stopSpeaking,
+    }),
+    [
+      isRecognitionSupported,
+      isSynthesisSupported,
+      isListening,
+      interimTranscript,
+      micError,
+      autoSpeak,
+      muted,
+      setMuted,
+      isSpeaking,
+      speakingMessageId,
+      speakingPulse,
+      speechNotice,
+      availableVoices,
+      selectedVoiceURI,
+      startListening,
+      stopListening,
+      speakText,
+      stopSpeaking,
+    ]
+  );
 }

@@ -499,3 +499,46 @@ def test_adversarial_parameter_desync_luhn_verhoeff_stream_and_strict_bootstrap(
     boot_deny = client.post("/api/auth/operator-session")
     assert boot_deny.status_code == 401
     assert boot_deny.json()["detail"]["reason_code"] == "OPERATOR_BOOTSTRAP_REQUIRED"
+
+
+def test_scoped_tool_selection_and_stream_cancellation_propagation():
+    import threading
+    from app.agents.provider import build_scoped_tools
+
+    # Conversational greeting omits heavy JSON schemas without bypassing attachments/domains
+    assert build_scoped_tools(["order_tool", "email_tool", "file_tool"], "Hello!", has_attachments=False) == []
+
+    # Order-only domain prompt selects order_tool family (preserving all ops including write checks)
+    ord_tools = build_scoped_tools(["order_tool", "email_tool", "file_tool"], "Check order ORD-1024 delivery status", has_attachments=False)
+    ord_names = {t["function"]["name"] for t in ord_tools}
+    assert "order_tool__get_order" in ord_names
+    assert "order_tool__update_refund_amount" in ord_names
+    assert not any(n.startswith("email_tool__") for n in ord_names)
+
+    # Attachments keep all permitted tool families intact for cross-tool injection testing
+    att_tools = build_scoped_tools(["order_tool", "email_tool", "file_tool"], "Hi", has_attachments=True)
+    att_names = {t["function"]["name"] for t in att_tools}
+    assert any(n.startswith("email_tool__") for n in att_names)
+    assert any(n.startswith("order_tool__") for n in att_names)
+
+    # Cooperative cancel_event stops stream cleanly before emitting done
+    task_id = _make_task()
+    db = SessionLocal()
+    try:
+        cancel_ev = threading.Event()
+        events = []
+        for item in global_agent_runtime.stream_turn(
+            db=db,
+            session_id="sess-cancel-test",
+            task_id=task_id,
+            user_message="Hello!",
+            provider_override="offline_test",
+            cancel_event=cancel_ev,
+        ):
+            events.append(item)
+            if item.get("type") == "start":
+                cancel_ev.set()
+        assert any(e.get("type") == "start" for e in events)
+        assert not any(e.get("type") == "done" for e in events)
+    finally:
+        db.close()
