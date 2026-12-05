@@ -20,8 +20,22 @@ export const EvidenceView: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    loadEvidence();
-  }, [loadEvidence]);
+    let active = true;
+    const fetchInitial = async () => {
+      try {
+        const list = await api.getEvidence();
+        if (!active) return;
+        setItems(list);
+        setSelected((curr) => curr || (list[0] ?? null));
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    void fetchInitial();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   return (
     <div className="space-y-4 max-w-6xl mx-auto panel-enter">

@@ -3,10 +3,9 @@ import threading
 import uuid
 from collections import deque
 from contextlib import contextmanager
-from typing import Any, Deque, Dict, List, Optional
+from typing import Any
 
 from opentelemetry import trace
-
 
 _SAFE_ATTR_KEYS = {
     "request_id",
@@ -38,7 +37,7 @@ class SecurityTracer:
     def __init__(self, max_traces: int = 200):
         self._tracer = trace.get_tracer("live-security-guard")
         self._lock = threading.Lock()
-        self._spans: Deque[Dict[str, Any]] = deque(maxlen=max_traces)
+        self._spans: deque[dict[str, Any]] = deque(maxlen=max_traces)
 
     @staticmethod
     def new_trace_id() -> str:
@@ -49,11 +48,11 @@ class SecurityTracer:
         self,
         name: str,
         trace_id: str,
-        attributes: Optional[Dict[str, Any]] = None,
+        attributes: dict[str, Any] | None = None,
     ):
         span_id = uuid.uuid4().hex[:16]
-        start_ts = datetime.datetime.now(datetime.timezone.utc).isoformat()
-        safe_attrs: Dict[str, Any] = {}
+        start_ts = datetime.datetime.now(datetime.UTC).isoformat()
+        safe_attrs: dict[str, Any] = {}
         for k, v in (attributes or {}).items():
             if k in _SAFE_ATTR_KEYS:
                 safe_attrs[k] = v
@@ -61,9 +60,15 @@ class SecurityTracer:
         with self._tracer.start_as_current_span(name) as otel_span:
             for k, v in safe_attrs.items():
                 if v is not None:
-                    otel_span.set_attribute(k, str(v) if not isinstance(v, (bool, int, float)) else v)
+                    otel_span.set_attribute(
+                        k, str(v) if not isinstance(v, (bool, int, float)) else v
+                    )
             try:
-                yield {"trace_id": trace_id, "span_id": span_id, "attributes": safe_attrs}
+                yield {
+                    "trace_id": trace_id,
+                    "span_id": span_id,
+                    "attributes": safe_attrs,
+                }
                 status = "OK"
             except Exception as exc:
                 status = f"ERROR:{type(exc).__name__}"
@@ -84,20 +89,22 @@ class SecurityTracer:
         self,
         name: str,
         trace_id: str,
-        attributes: Optional[Dict[str, Any]] = None,
+        attributes: dict[str, Any] | None = None,
         status: str = "OK",
     ) -> None:
         """Record a safe OTel span without binding ContextVar across async/generator yields."""
         span_id = uuid.uuid4().hex[:16]
-        start_ts = datetime.datetime.now(datetime.timezone.utc).isoformat()
-        safe_attrs: Dict[str, Any] = {
+        start_ts = datetime.datetime.now(datetime.UTC).isoformat()
+        safe_attrs: dict[str, Any] = {
             k: v for k, v in (attributes or {}).items() if k in _SAFE_ATTR_KEYS
         }
         otel_span = self._tracer.start_span(name)
         try:
             for k, v in safe_attrs.items():
                 if v is not None:
-                    otel_span.set_attribute(k, str(v) if not isinstance(v, (bool, int, float)) else v)
+                    otel_span.set_attribute(
+                        k, str(v) if not isinstance(v, (bool, int, float)) else v
+                    )
         finally:
             otel_span.end()
         rec = {
@@ -111,12 +118,14 @@ class SecurityTracer:
         with self._lock:
             self._spans.append(rec)
 
-    def list_recent_spans(self, trace_id: Optional[str] = None, limit: int = 100) -> List[Dict[str, Any]]:
+    def list_recent_spans(
+        self, trace_id: str | None = None, limit: int = 100
+    ) -> list[dict[str, Any]]:
         with self._lock:
             items = list(self._spans)
         if trace_id:
             items = [x for x in items if x["trace_id"] == trace_id]
-        return items[-max(1, limit):]
+        return items[-max(1, limit) :]
 
 
 global_security_tracer = SecurityTracer()

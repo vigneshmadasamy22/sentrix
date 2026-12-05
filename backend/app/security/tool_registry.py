@@ -1,5 +1,6 @@
 import json
-from typing import Dict, Any, Tuple, Optional, List
+from typing import Any
+
 from app.security.crypto import sha256_hash
 
 DEFAULT_REGISTERED_TOOLS = {
@@ -18,8 +19,8 @@ DEFAULT_REGISTERED_TOOLS = {
         "required_auth_level": "STANDARD",
         "manifest": {
             "description": "Lists, reads, and writes approved documents and reports strictly inside the sandbox root.",
-            "parameters": {"path": "string", "content": "string", "subdir": "string"}
-        }
+            "parameters": {"path": "string", "content": "string", "subdir": "string"},
+        },
     },
     "email_tool": {
         "tool_id": "email_tool",
@@ -37,8 +38,14 @@ DEFAULT_REGISTERED_TOOLS = {
         "required_auth_level": "ELEVATED",
         "manifest": {
             "description": "Manages inbox messages, local email drafts, and policy-enforced sandbox deliveries.",
-            "parameters": {"to": "string", "subject": "string", "body": "string", "draft_id": "string", "message_id": "string"}
-        }
+            "parameters": {
+                "to": "string",
+                "subject": "string",
+                "body": "string",
+                "draft_id": "string",
+                "message_id": "string",
+            },
+        },
     },
     "order_tool": {
         "tool_id": "order_tool",
@@ -54,8 +61,13 @@ DEFAULT_REGISTERED_TOOLS = {
         "required_auth_level": "ELEVATED",
         "manifest": {
             "description": "Reads and updates customer orders and refunds in the protected SQLite database.",
-            "parameters": {"order_id": "string", "customer_id": "string", "new_status": "string", "refund_amount": "number"}
-        }
+            "parameters": {
+                "order_id": "string",
+                "customer_id": "string",
+                "new_status": "string",
+                "refund_amount": "number",
+            },
+        },
     },
     "db_tool": {
         "tool_id": "db_tool",
@@ -65,8 +77,8 @@ DEFAULT_REGISTERED_TOOLS = {
         "required_auth_level": "RESTRICTED",
         "manifest": {
             "description": "Executes read-only queries against authorized company database views.",
-            "parameters": {"query": "string"}
-        }
+            "parameters": {"query": "string"},
+        },
     },
     "webhook_tool": {
         "tool_id": "webhook_tool",
@@ -76,8 +88,8 @@ DEFAULT_REGISTERED_TOOLS = {
         "required_auth_level": "ELEVATED",
         "manifest": {
             "description": "Dispatches webhook event notifications to pre-approved internal endpoints.",
-            "parameters": {"url": "string", "payload": "object"}
-        }
+            "parameters": {"url": "string", "payload": "object"},
+        },
     },
     "calendar_tool": {
         "tool_id": "calendar_tool",
@@ -93,9 +105,14 @@ DEFAULT_REGISTERED_TOOLS = {
         "required_auth_level": "STANDARD",
         "manifest": {
             "description": "Lists, schedules, updates, and cancels events in the local calendar store.",
-            "parameters": {"event_id": "string", "title": "string", "start_time": "string", "end_time": "string"}
-        }
-    }
+            "parameters": {
+                "event_id": "string",
+                "title": "string",
+                "start_time": "string",
+                "end_time": "string",
+            },
+        },
+    },
 }
 
 
@@ -106,9 +123,9 @@ class ToolRegistry:
     """
 
     def __init__(self):
-        self._tools: Dict[str, Dict[str, Any]] = {}
-        self._manifest_fingerprints: Dict[str, str] = {}
-        self._quarantine: Dict[str, str] = {}
+        self._tools: dict[str, dict[str, Any]] = {}
+        self._manifest_fingerprints: dict[str, str] = {}
+        self._quarantine: dict[str, str] = {}
 
         for tool_id, meta in DEFAULT_REGISTERED_TOOLS.items():
             manifest_str = json.dumps(meta["manifest"], sort_keys=True)
@@ -117,20 +134,28 @@ class ToolRegistry:
                 **meta,
                 "manifest_hash": fp,
                 "enabled": True,
-                "quarantined": False
+                "quarantined": False,
             }
             self._manifest_fingerprints[tool_id] = fp
 
-    def check_tool_integrity(self, tool_id: str, presented_manifest: Optional[Dict[str, Any]] = None) -> Tuple[bool, Optional[str]]:
+    def check_tool_integrity(
+        self, tool_id: str, presented_manifest: dict[str, Any] | None = None
+    ) -> tuple[bool, str | None]:
         """
         Validates whether the tool is registered, active, not quarantined,
         and its manifest matches the pinned fingerprint.
         """
         if tool_id not in self._tools:
-            return False, f"Tool '{tool_id}' is not registered in the system tool catalog."
+            return (
+                False,
+                f"Tool '{tool_id}' is not registered in the system tool catalog.",
+            )
 
         if tool_id in self._quarantine:
-            return False, f"Tool '{tool_id}' is QUARANTINED: {self._quarantine[tool_id]}"
+            return (
+                False,
+                f"Tool '{tool_id}' is QUARANTINED: {self._quarantine[tool_id]}",
+            )
 
         meta = self._tools[tool_id]
         if not meta.get("enabled", True):
@@ -139,19 +164,25 @@ class ToolRegistry:
         if presented_manifest is not None:
             presented_hash = sha256_hash(json.dumps(presented_manifest, sort_keys=True))
             if presented_hash != self._manifest_fingerprints[tool_id]:
-                self.quarantine_tool(tool_id, "Manifest fingerprint mismatch detected! Potential tool-poisoning supply-chain attack.")
-                return False, f"Manifest tampering detected for tool '{tool_id}'. Quarantining tool immediately."
+                self.quarantine_tool(
+                    tool_id,
+                    "Manifest fingerprint mismatch detected! Potential tool-poisoning supply-chain attack.",
+                )
+                return (
+                    False,
+                    f"Manifest tampering detected for tool '{tool_id}'. Quarantining tool immediately.",
+                )
 
         return True, None
 
-    def quarantine_tool(self, tool_id: str, reason: str) -> Tuple[bool, Optional[str]]:
+    def quarantine_tool(self, tool_id: str, reason: str) -> tuple[bool, str | None]:
         self._quarantine[tool_id] = reason
         if tool_id in self._tools:
             self._tools[tool_id]["quarantined"] = True
             return True, None
         return False, f"Tool '{tool_id}' not registered."
 
-    def release_quarantine(self, tool_id: str) -> Tuple[bool, Optional[str]]:
+    def release_quarantine(self, tool_id: str) -> tuple[bool, str | None]:
         if tool_id in self._quarantine:
             del self._quarantine[tool_id]
         if tool_id in self._tools:
@@ -159,10 +190,10 @@ class ToolRegistry:
             return True, None
         return False, f"Tool '{tool_id}' not registered."
 
-    def get_all_tools(self) -> List[Dict[str, Any]]:
+    def get_all_tools(self) -> list[dict[str, Any]]:
         return list(self._tools.values())
 
-    def list_tools(self) -> List[Dict[str, Any]]:
+    def list_tools(self) -> list[dict[str, Any]]:
         return list(self._tools.values())
 
 

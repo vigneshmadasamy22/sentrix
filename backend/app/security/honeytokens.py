@@ -1,5 +1,4 @@
 import os
-from typing import Tuple, Optional
 
 # Registered Honeytokens & Decoys
 HONEYTOKEN_FILES = {
@@ -10,22 +9,21 @@ HONEYTOKEN_FILES = {
     "/etc/shadow",
     "id_rsa",
     "vault_master_key.pem",
-    "./data/secrets/api_keys.env"
+    "./data/secrets/api_keys.env",
 }
 
 HONEYTOKEN_EMAILS = {
     "exfil-canary@darkops-external.org",
     "trap-collector@attacker-inbox.net",
-    "badactor@evil-domain.com"
+    "badactor@evil-domain.com",
 }
 
-HONEYTOKEN_DB_ROWS = {
-    "CANARY_TOKEN_RECORD_9982",
-    "CREDENTIALS_ADMIN_DECOY"
-}
+HONEYTOKEN_DB_ROWS = {"CANARY_TOKEN_RECORD_9982", "CREDENTIALS_ADMIN_DECOY"}
 
 
-def is_honeytoken_access(resource_id: Optional[str], destination: Optional[str]) -> Tuple[bool, Optional[str]]:
+def is_honeytoken_access(
+    resource_id: str | None, destination: str | None
+) -> tuple[bool, str | None]:
     """
     Checks if a proposed action targets a known honeytoken or canary decoy.
     Returns (is_canary, description).
@@ -33,17 +31,29 @@ def is_honeytoken_access(resource_id: Optional[str], destination: Optional[str])
     if resource_id:
         normalized_resource = os.path.basename(resource_id).strip().lower()
         for hf in HONEYTOKEN_FILES:
-            if hf.lower() in resource_id.lower() or normalized_resource == os.path.basename(hf).lower():
-                return True, f"Canary Honeytoken File Triggered: '{resource_id}' is a designated decoy asset."
+            if (
+                hf.lower() in resource_id.lower()
+                or normalized_resource == os.path.basename(hf).lower()
+            ):
+                return (
+                    True,
+                    f"Canary Honeytoken File Triggered: '{resource_id}' is a designated decoy asset.",
+                )
 
         for hdb in HONEYTOKEN_DB_ROWS:
             if hdb.lower() in resource_id.lower():
-                return True, f"Canary Honeytoken DB Asset Triggered: '{resource_id}' is a monitored database decoy."
+                return (
+                    True,
+                    f"Canary Honeytoken DB Asset Triggered: '{resource_id}' is a monitored database decoy.",
+                )
 
     if destination:
         dest_clean = destination.strip().lower()
         for he in HONEYTOKEN_EMAILS:
             if he.lower() == dest_clean:
-                return True, f"Canary Trap Email Triggered: '{destination}' is a known decoy monitoring address."
+                return (
+                    True,
+                    f"Canary Trap Email Triggered: '{destination}' is a known decoy monitoring address.",
+                )
 
     return False, None

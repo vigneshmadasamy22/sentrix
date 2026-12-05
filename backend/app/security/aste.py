@@ -1,7 +1,7 @@
 import copy
 import datetime
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from app.persistence.ape import AuthorizationPersistenceEngine
 
@@ -24,16 +24,16 @@ class StagedTransactionEngine:
     }
 
     def __init__(self):
-        self._staged_batches: Dict[str, List[Dict[str, Any]]] = {}
+        self._staged_batches: dict[str, list[dict[str, Any]]] = {}
 
     def stage_operation(
         self,
         task_id: str,
         tool_id: str,
         operation: str,
-        parameters: Dict[str, Any],
-        before_snapshot: Dict[str, Any],
-    ) -> Dict[str, Any]:
+        parameters: dict[str, Any],
+        before_snapshot: dict[str, Any],
+    ) -> dict[str, Any]:
         key = (tool_id.lower(), operation.lower())
         if key not in self.SUPPORTED_SCOPES:
             raise ValueError(
@@ -54,15 +54,15 @@ class StagedTransactionEngine:
             "before_snapshot": copy.deepcopy(before_snapshot),
             "intended_outcome": intended_outcome,
             "status": "STAGED",
-            "staged_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "staged_at": datetime.datetime.now(datetime.UTC).isoformat(),
         }
         self._staged_batches.setdefault(task_id, []).append(preview)
         return preview
 
-    def preview_batch(self, task_id: str) -> List[Dict[str, Any]]:
+    def preview_batch(self, task_id: str) -> list[dict[str, Any]]:
         return list(self._staged_batches.get(task_id, []))
 
-    def rollback_batch(self, task_id: str) -> Dict[str, Any]:
+    def rollback_batch(self, task_id: str) -> dict[str, Any]:
         items = self._staged_batches.pop(task_id, [])
         for item in items:
             item["status"] = "ROLLED_BACK"
@@ -72,7 +72,7 @@ class StagedTransactionEngine:
             "rolled_back_stages": [i["stage_id"] for i in items],
         }
 
-    def mark_committed(self, task_id: str, stage_id: str) -> Optional[Dict[str, Any]]:
+    def mark_committed(self, task_id: str, stage_id: str) -> dict[str, Any] | None:
         for item in self._staged_batches.get(task_id, []):
             if item["stage_id"] == stage_id:
                 item["status"] = "COMMITTED"

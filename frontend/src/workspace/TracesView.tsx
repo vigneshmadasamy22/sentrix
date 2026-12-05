@@ -1,15 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { GitBranch, RefreshCw } from 'lucide-react';
 import { api } from '../services/api';
-
-interface TraceSpanItem {
-  trace_id: string;
-  span_id: string;
-  name: string;
-  status: string;
-  attributes: Record<string, any>;
-  timestamp: string;
-}
+import { TraceSpanItem } from '../types';
 
 export const TracesView: React.FC = () => {
   const [spans, setSpans] = useState<TraceSpanItem[]>([]);
@@ -26,8 +18,20 @@ export const TracesView: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    loadTraces();
-  }, [loadTraces]);
+    let active = true;
+    const fetchInitial = async () => {
+      try {
+        const list = await api.getTraces(undefined, 100);
+        if (active) setSpans([...list].reverse());
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    void fetchInitial();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   return (
     <div className="space-y-4 max-w-6xl mx-auto panel-enter">
@@ -82,8 +86,8 @@ export const TracesView: React.FC = () => {
                     <td className="py-2.5 pr-3 text-[#A7A7B5]">{sp.trace_id.slice(0, 14)}...</td>
                     <td className="py-2.5 pr-3 text-[#A7A7B5]">
                       {sp.attributes?.tool_id
-                        ? `${sp.attributes.tool_id}.${sp.attributes.operation || ''} (${sp.attributes.decision || 'EVAL'})`
-                        : sp.attributes?.stage || 'turn'}
+                        ? `${String(sp.attributes.tool_id)}.${String(sp.attributes.operation || '')} (${String(sp.attributes.decision || 'EVAL')})`
+                        : String(sp.attributes?.stage || 'turn')}
                     </td>
                     <td className="py-2.5 pr-3">
                       <span

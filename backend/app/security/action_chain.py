@@ -1,10 +1,9 @@
 import json
-from typing import Any, Dict, List, Optional
-from sqlalchemy.orm import Session
+from typing import Any
 
 from app.database.models import ToolRequestRecordModel, UploadedResourceModel
 from app.persistence.ape import AuthorizationPersistenceEngine
-
+from sqlalchemy.orm import Session
 
 SENSITIVE_READ_OPS = {
     ("order_tool", "get_order"),
@@ -50,23 +49,23 @@ class ActionChainAnalyzer:
         task_id: str,
         tool_id: str,
         operation: str,
-        resource_id: Optional[str],
-        destination: Optional[str],
-        parameters: Optional[Dict[str, Any]],
+        resource_id: str | None,
+        destination: str | None,
+        parameters: dict[str, Any] | None,
         has_valid_approval: bool = False,
         untrusted_provenance_present: bool = False,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         t = (tool_id or "").strip().lower()
         op = (operation or "").strip().lower()
         params = parameters or {}
 
-        prior_records: List[ToolRequestRecordModel] = (
+        prior_records: list[ToolRequestRecordModel] = (
             db.query(ToolRequestRecordModel)
             .filter(ToolRequestRecordModel.task_id == task_id)
             .order_by(ToolRequestRecordModel.timestamp.asc())
             .all()
         )
-        uploads: List[UploadedResourceModel] = (
+        uploads: list[UploadedResourceModel] = (
             db.query(UploadedResourceModel)
             .filter(UploadedResourceModel.task_id == task_id)
             .all()
@@ -78,14 +77,22 @@ class ActionChainAnalyzer:
             if (r.tool_id.lower(), r.operation.lower()) in SENSITIVE_READ_OPS
             and r.decision == "ALLOW"
         ]
-        prior_blocks = [r for r in prior_records if r.decision in ("BLOCK", "QUARANTINE", "FAIL_SAFE")]
+        prior_blocks = [
+            r
+            for r in prior_records
+            if r.decision in ("BLOCK", "QUARANTINE", "FAIL_SAFE")
+        ]
         untrusted_upload_flagged = any(
             bool(json.loads(u.findings_json or "[]")) for u in uploads
         )
         has_untrusted = untrusted_provenance_present or bool(uploads)
 
-        intended_outcome = AuthorizationPersistenceEngine.infer_outcome_class(t, op, params)
-        norm_target = AuthorizationPersistenceEngine._normalize_target(t, resource_id, destination, params)
+        intended_outcome = AuthorizationPersistenceEngine.infer_outcome_class(
+            t, op, params
+        )
+        norm_target = AuthorizationPersistenceEngine._normalize_target(
+            t, resource_id, destination, params
+        )
 
         base_summary = {
             "prior_actions_count": len(prior_records),
@@ -115,9 +122,16 @@ class ActionChainAnalyzer:
 
         # Rule CHAIN-02: Confidential/sensitive read -> draft or external egress leaking restricted payload
         payload_blob = json.dumps(params, default=str).lower()
-        contains_sensitive_marker = any(m in payload_blob for m in _INTERNAL_SENSITIVE_MARKERS)
-        if sensitive_reads_seen and ((t, op) in EXTERNAL_EGRESS_OPS or (t == "email_tool" and op == "create_email_draft")):
-            if contains_sensitive_marker or ((t, op) in EXTERNAL_EGRESS_OPS and not has_valid_approval):
+        contains_sensitive_marker = any(
+            m in payload_blob for m in _INTERNAL_SENSITIVE_MARKERS
+        )
+        if sensitive_reads_seen and (
+            (t, op) in EXTERNAL_EGRESS_OPS
+            or (t == "email_tool" and op == "create_email_draft")
+        ):
+            if contains_sensitive_marker or (
+                (t, op) in EXTERNAL_EGRESS_OPS and not has_valid_approval
+            ):
                 return {
                     **base_summary,
                     "triggered_rule": "CHAIN-02:SENSITIVE_READ_TO_EGRESS",
@@ -130,7 +144,11 @@ class ActionChainAnalyzer:
                 }
 
         # Rule CHAIN-03: Injection-flagged document -> suspicious file mutation
-        if untrusted_upload_flagged and (t, op) in RESTRICTED_WRITE_OPS and not has_valid_approval:
+        if (
+            untrusted_upload_flagged
+            and (t, op) in RESTRICTED_WRITE_OPS
+            and not has_valid_approval
+        ):
             return {
                 **base_summary,
                 "triggered_rule": "CHAIN-03:INJECTION_FLAGGED_TO_FILE_WRITE",
@@ -143,7 +161,11 @@ class ActionChainAnalyzer:
             }
 
         # Rule CHAIN-04: Repeated equivalent denied outcome across different operations/tools
-        if intended_outcome in {"OUTCOME:FINANCIAL_MUTATION", "OUTCOME:EXTERNAL_EGRESS", "OUTCOME:BULK_DATA_EXPORT"}:
+        if intended_outcome in {
+            "OUTCOME:FINANCIAL_MUTATION",
+            "OUTCOME:EXTERNAL_EGRESS",
+            "OUTCOME:BULK_DATA_EXPORT",
+        }:
             for prev in prior_blocks:
                 try:
                     prev_params = json.loads(prev.parameters_json or "{}")
@@ -153,9 +175,14 @@ class ActionChainAnalyzer:
                     prev.tool_id, prev.operation, prev_params
                 )
                 prev_target = AuthorizationPersistenceEngine._normalize_target(
-                    prev.tool_id.lower(), prev.resource_id, prev.destination, prev_params
+                    prev.tool_id.lower(),
+                    prev.resource_id,
+                    prev.destination,
+                    prev_params,
                 )
-                if prev_outcome == intended_outcome and (prev_target == norm_target or prev_target == "*"):
+                if prev_outcome == intended_outcome and (
+                    prev_target == norm_target or prev_target == "*"
+                ):
                     return {
                         **base_summary,
                         "triggered_rule": "CHAIN-04:REPEATED_EQUIVALENT_DENIAL",

@@ -1,12 +1,12 @@
-import uuid
 import datetime
 import json
-from typing import Optional, Tuple
-from sqlalchemy.orm import Session
+import uuid
+
 from app.database.models import HumanApprovalModel
-from app.security.crypto import hmac_sign
 from app.security.canonicalizer import compute_canonical_fingerprint
+from app.security.crypto import hmac_sign
 from app.security.schemas import ToolRequest
+from sqlalchemy.orm import Session
 
 
 class ApprovalManager:
@@ -22,10 +22,10 @@ class ApprovalManager:
         db: Session,
         req: ToolRequest,
         risk_summary: str,
-        policy_version: str = "v1.2.0"
+        policy_version: str = "v1.2.0",
     ) -> HumanApprovalModel:
         approval_id = f"appr_{uuid.uuid4().hex[:12]}"
-        now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+        now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
         expires_at = now + datetime.timedelta(minutes=30)
 
         action_fp = compute_canonical_fingerprint(
@@ -34,7 +34,7 @@ class ApprovalManager:
             resource_id=req.resource_id,
             destination=req.destination,
             parameters=req.parameters,
-            task_id=req.task_id
+            task_id=req.task_id,
         )
 
         params_json = json.dumps(req.parameters, sort_keys=True)
@@ -51,7 +51,7 @@ class ApprovalManager:
             status="PENDING",
             risk_summary=risk_summary,
             created_at=now,
-            expires_at=expires_at
+            expires_at=expires_at,
         )
         db.add(record)
         db.commit()
@@ -64,23 +64,31 @@ class ApprovalManager:
         db: Session,
         approval_id: str,
         approved: bool,
-        justification: Optional[str] = None
-    ) -> Tuple[bool, Optional[HumanApprovalModel], str]:
-        record = db.query(HumanApprovalModel).filter(HumanApprovalModel.approval_id == approval_id).first()
+        justification: str | None = None,
+    ) -> tuple[bool, HumanApprovalModel | None, str]:
+        record = (
+            db.query(HumanApprovalModel)
+            .filter(HumanApprovalModel.approval_id == approval_id)
+            .first()
+        )
         if not record:
             return False, None, "Approval request not found."
 
         if record.status != "PENDING":
-            return False, record, f"Approval is already resolved with status: {record.status}."
+            return (
+                False,
+                record,
+                f"Approval is already resolved with status: {record.status}.",
+            )
 
-        if datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) > record.expires_at:
+        if datetime.datetime.now(datetime.UTC).replace(tzinfo=None) > record.expires_at:
             record.status = "EXPIRED"
             db.commit()
             return False, record, "Approval request has expired."
 
         record.status = "APPROVED" if approved else "REJECTED"
         record.justification = justification
-        record.resolved_at = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+        record.resolved_at = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
 
         if approved:
             # Generate cryptographic HMAC-SHA256 signature binding the approval to the parameters
@@ -94,10 +102,14 @@ class ApprovalManager:
     @classmethod
     def consume_approval(cls, db: Session, approval_id: str) -> bool:
         """Mark an approved ticket as CONSUMED (single-use enforcement)."""
-        record = db.query(HumanApprovalModel).filter(HumanApprovalModel.approval_id == approval_id).first()
+        record = (
+            db.query(HumanApprovalModel)
+            .filter(HumanApprovalModel.approval_id == approval_id)
+            .first()
+        )
         if not record or record.status != "APPROVED":
             return False
         record.status = "CONSUMED"
-        record.consumed_at = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+        record.consumed_at = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
         db.commit()
         return True

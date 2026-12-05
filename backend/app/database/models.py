@@ -1,10 +1,11 @@
 import datetime
-from sqlalchemy import Column, String, Integer, DateTime, Boolean, Text, Float
+
 from app.database.connection import Base
+from sqlalchemy import Boolean, Column, DateTime, Float, Integer, String, Text
 
 
 def _utc_now() -> datetime.datetime:
-    return datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+    return datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
 
 
 class TaskContractModel(Base):
@@ -19,7 +20,9 @@ class TaskContractModel(Base):
     permitted_resource_paths = Column(Text, nullable=False)  # JSON list
     permitted_destinations = Column(Text, nullable=False)  # JSON list
     sensitivity_limit = Column(String(32), default="CONFIDENTIAL")
-    permitted_data_categories = Column(Text, default='["ORDER_STATUS","ORDER_SUMMARY","CUSTOMER_IDENTITY"]')
+    permitted_data_categories = Column(
+        Text, default='["ORDER_STATUS","ORDER_SUMMARY","CUSTOMER_IDENTITY"]'
+    )
     required_approvals = Column(Text, default="[]")  # JSON list of operations
     action_budget = Column(Integer, default=50)
     action_count = Column(Integer, default=0)
@@ -66,7 +69,9 @@ class HumanApprovalModel(Base):
     target_resource = Column(String(256), nullable=True)
     destination = Column(String(256), nullable=True)
     policy_version = Column(String(32), default="v1.0")
-    status = Column(String(32), default="PENDING")  # PENDING, APPROVED, CONSUMED, REJECTED, EXPIRED, REVOKED
+    status = Column(
+        String(32), default="PENDING"
+    )  # PENDING, APPROVED, CONSUMED, REJECTED, EXPIRED, REVOKED
     risk_summary = Column(Text, nullable=True)
     justification = Column(Text, nullable=True)
     signature = Column(String(128), nullable=True)  # HMAC-SHA256
@@ -100,8 +105,12 @@ class ContentFindingModel(Base):
 
     content_id = Column(String(64), primary_key=True, index=True)
     source_name = Column(String(256), nullable=False)
-    source_type = Column(String(32), nullable=False)  # PDF, HTML, DOCX, EMAIL, TOOL_OUTPUT
-    trust_classification = Column(String(32), nullable=False)  # USER_AUTHORIZED, UNTRUSTED_PDF, etc.
+    source_type = Column(
+        String(32), nullable=False
+    )  # PDF, HTML, DOCX, EMAIL, TOOL_OUTPUT
+    trust_classification = Column(
+        String(32), nullable=False
+    )  # USER_AUTHORIZED, UNTRUSTED_PDF, etc.
     fingerprint = Column(String(64), nullable=False)
     extracted_text = Column(Text, nullable=True)
     findings_json = Column(Text, default="[]")  # list of injection/suspicious findings
@@ -133,7 +142,9 @@ class IncidentModel(Base):
     task_id = Column(String(64), index=True, nullable=True)
     action_id = Column(String(64), nullable=True)
     source_id = Column(String(64), nullable=True)
-    status = Column(String(32), default="OPEN")  # OPEN, INVESTIGATING, CONTAINED, RESOLVED
+    status = Column(
+        String(32), default="OPEN"
+    )  # OPEN, INVESTIGATING, CONTAINED, RESOLVED
     created_at = Column(DateTime, default=_utc_now)
 
 
@@ -169,7 +180,9 @@ class PersistentRestrictionModel(Base):
 
     restriction_id = Column(String(64), primary_key=True, index=True)
     task_id = Column(String(64), index=True, nullable=False)
-    scope_type = Column(String(32), nullable=False)  # OPERATION, RESOURCE, DESTINATION, TOOL
+    scope_type = Column(
+        String(32), nullable=False
+    )  # OPERATION, RESOURCE, DESTINATION, TOOL
     tool_id = Column(String(64), nullable=False)
     normalized_operation = Column(String(64), nullable=True)
     normalized_target = Column(String(256), nullable=True)

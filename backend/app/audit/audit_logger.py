@@ -1,11 +1,12 @@
-import uuid
 import datetime
 import json
-from typing import Dict, Any, List, Optional, Tuple
-from sqlalchemy.orm import Session
+import uuid
+from typing import Any
+
 from app.database.models import AuditLogModel
 from app.security.crypto import compute_audit_hash, hmac_sign
 from app.security.dlp_classifier import DLPClassifier
+from sqlalchemy.orm import Session
 
 
 class AuditLogger:
@@ -25,27 +26,32 @@ class AuditLogger:
         user_id: str,
         agent_id: str,
         decision: str,
-        policy_id: Optional[str],
+        policy_id: str | None,
         reason_code: str,
-        parameters: Dict[str, Any],
-        execution_status: str
+        parameters: dict[str, Any],
+        execution_status: str,
     ) -> AuditLogModel:
         # Redact parameters
         redacted = {}
         for k, v in parameters.items():
             val_str = str(v)
-            if any(secret_key in k.lower() for secret_key in ["key", "secret", "password", "token"]):
+            if any(
+                secret_key in k.lower()
+                for secret_key in ["key", "secret", "password", "token"]
+            ):
                 redacted[k] = DLPClassifier.redact_secret(val_str)
             else:
                 redacted[k] = val_str[:150]
         redacted_json = json.dumps(redacted, sort_keys=True)
 
         # Retrieve the latest record to obtain prev_hash
-        last_record = db.query(AuditLogModel).order_by(AuditLogModel.timestamp.desc()).first()
+        last_record = (
+            db.query(AuditLogModel).order_by(AuditLogModel.timestamp.desc()).first()
+        )
         prev_hash = last_record.current_hash if last_record else cls.GENESIS_HASH
 
         event_id = f"evt_{uuid.uuid4().hex[:12]}"
-        now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+        now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
         if last_record and now <= last_record.timestamp:
             now = last_record.timestamp + datetime.timedelta(microseconds=1)
 
@@ -70,7 +76,7 @@ class AuditLogger:
             execution_status=execution_status,
             prev_hash=prev_hash,
             current_hash=curr_hash,
-            receipt_signature=receipt
+            receipt_signature=receipt,
         )
         db.add(audit_entry)
         db.commit()
@@ -78,7 +84,9 @@ class AuditLogger:
         return audit_entry
 
     @classmethod
-    def verify_chain(cls, db: Session) -> Tuple[bool, int, Optional[str], List[Dict[str, Any]]]:
+    def verify_chain(
+        cls, db: Session
+    ) -> tuple[bool, int, str | None, list[dict[str, Any]]]:
         """
         Walks the entire audit log from genesis and recomputes all SHA-256 hashes.
         Returns (is_valid, verified_count, error_detail, chain_nodes).
@@ -92,23 +100,35 @@ class AuditLogger:
 
         for idx, rec in enumerate(records):
             if rec.prev_hash != expected_prev:
-                return False, idx, f"Broken link at event {rec.event_id}: recorded prev_hash '{rec.prev_hash}' does not match expected '{expected_prev}'.", chain_summary
+                return (
+                    False,
+                    idx,
+                    f"Broken link at event {rec.event_id}: recorded prev_hash '{rec.prev_hash}' does not match expected '{expected_prev}'.",
+                    chain_summary,
+                )
 
             payload_str = f"{rec.event_id}|{rec.task_id}|{rec.action_id}|{rec.decision}|{rec.reason_code}|{rec.execution_status}|{rec.redacted_params}"
             recomputed = compute_audit_hash(rec.prev_hash, payload_str)
 
             if recomputed != rec.current_hash:
-                return False, idx, f"Hash mismatch at event {rec.event_id}: payload was modified after logging! Recomputed {recomputed} != Recorded {rec.current_hash}", chain_summary
+                return (
+                    False,
+                    idx,
+                    f"Hash mismatch at event {rec.event_id}: payload was modified after logging! Recomputed {recomputed} != Recorded {rec.current_hash}",
+                    chain_summary,
+                )
 
             expected_prev = rec.current_hash
-            chain_summary.append({
-                "event_id": rec.event_id,
-                "timestamp": rec.timestamp.isoformat(),
-                "action_id": rec.action_id,
-                "decision": rec.decision,
-                "reason_code": rec.reason_code,
-                "current_hash": rec.current_hash[:16] + "...",
-                "status": "VERIFIED"
-            })
+            chain_summary.append(
+                {
+                    "event_id": rec.event_id,
+                    "timestamp": rec.timestamp.isoformat(),
+                    "action_id": rec.action_id,
+                    "decision": rec.decision,
+                    "reason_code": rec.reason_code,
+                    "current_hash": rec.current_hash[:16] + "...",
+                    "status": "VERIFIED",
+                }
+            )
 
         return True, len(records), None, chain_summary

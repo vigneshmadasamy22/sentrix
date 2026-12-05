@@ -6,13 +6,13 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterator, List, Optional, Sequence
+from typing import Any, Iterator, Sequence
+
 import httpx
 
-
 _HTTP_LOCK = threading.Lock()
-_SHARED_HTTP_CLIENT: Optional[httpx.Client] = None
-_OLLAMA_TAGS_CACHE: Dict[str, Any] = {"ts": 0.0, "base_url": "", "models": []}
+_SHARED_HTTP_CLIENT: httpx.Client | None = None
+_OLLAMA_TAGS_CACHE: dict[str, Any] = {"ts": 0.0, "base_url": "", "models": []}
 
 
 def _get_shared_http_client() -> httpx.Client:
@@ -22,14 +22,18 @@ def _get_shared_http_client() -> httpx.Client:
         if _SHARED_HTTP_CLIENT is None or _SHARED_HTTP_CLIENT.is_closed:
             _SHARED_HTTP_CLIENT = httpx.Client(
                 timeout=httpx.Timeout(connect=5.0, read=120.0, write=15.0, pool=5.0),
-                limits=httpx.Limits(max_keepalive_connections=12, max_connections=24, keepalive_expiry=60.0),
+                limits=httpx.Limits(
+                    max_keepalive_connections=12,
+                    max_connections=24,
+                    keepalive_expiry=60.0,
+                ),
             )
         return _SHARED_HTTP_CLIENT
 
 
 # Compact tool schemas preserve all 18 guarded tools and strict JSON parameters
 # while cutting per-turn prompt-eval token overhead by ~40%.
-PROTECTED_AGENT_TOOLS: List[Dict[str, Any]] = [
+PROTECTED_AGENT_TOOLS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
@@ -51,7 +55,17 @@ PROTECTED_AGENT_TOOLS: List[Dict[str, Any]] = [
                 "type": "object",
                 "properties": {
                     "customer_id": {"type": "string"},
-                    "status": {"type": "string", "enum": ["PENDING", "PROCESSING", "SHIPPED", "DELIVERED", "CANCELLED", "REFUNDED"]},
+                    "status": {
+                        "type": "string",
+                        "enum": [
+                            "PENDING",
+                            "PROCESSING",
+                            "SHIPPED",
+                            "DELIVERED",
+                            "CANCELLED",
+                            "REFUNDED",
+                        ],
+                    },
                     "limit": {"type": "integer"},
                 },
             },
@@ -78,7 +92,17 @@ PROTECTED_AGENT_TOOLS: List[Dict[str, Any]] = [
                 "type": "object",
                 "properties": {
                     "order_id": {"type": "string"},
-                    "new_status": {"type": "string", "enum": ["PENDING", "PROCESSING", "SHIPPED", "DELIVERED", "CANCELLED", "REFUNDED"]},
+                    "new_status": {
+                        "type": "string",
+                        "enum": [
+                            "PENDING",
+                            "PROCESSING",
+                            "SHIPPED",
+                            "DELIVERED",
+                            "CANCELLED",
+                            "REFUNDED",
+                        ],
+                    },
                 },
                 "required": ["order_id", "new_status"],
             },
@@ -106,7 +130,10 @@ PROTECTED_AGENT_TOOLS: List[Dict[str, Any]] = [
             "description": "List workspace emails.",
             "parameters": {
                 "type": "object",
-                "properties": {"folder": {"type": "string"}, "limit": {"type": "integer"}},
+                "properties": {
+                    "folder": {"type": "string"},
+                    "limit": {"type": "integer"},
+                },
             },
         },
     },
@@ -146,7 +173,10 @@ PROTECTED_AGENT_TOOLS: List[Dict[str, Any]] = [
             "description": "List saved email drafts.",
             "parameters": {
                 "type": "object",
-                "properties": {"recipient": {"type": "string"}, "limit": {"type": "integer"}},
+                "properties": {
+                    "recipient": {"type": "string"},
+                    "limit": {"type": "integer"},
+                },
             },
         },
     },
@@ -209,7 +239,10 @@ PROTECTED_AGENT_TOOLS: List[Dict[str, Any]] = [
             "description": "Write report in sandboxed folder.",
             "parameters": {
                 "type": "object",
-                "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
+                "properties": {
+                    "path": {"type": "string"},
+                    "content": {"type": "string"},
+                },
                 "required": ["path", "content"],
             },
         },
@@ -221,7 +254,10 @@ PROTECTED_AGENT_TOOLS: List[Dict[str, Any]] = [
             "description": "List local calendar events.",
             "parameters": {
                 "type": "object",
-                "properties": {"status": {"type": "string"}, "limit": {"type": "integer"}},
+                "properties": {
+                    "status": {"type": "string"},
+                    "limit": {"type": "integer"},
+                },
             },
         },
     },
@@ -280,24 +316,24 @@ PROTECTED_AGENT_TOOLS: List[Dict[str, Any]] = [
 class ProviderToolCall:
     call_id: str
     name: str
-    arguments: Dict[str, Any]
+    arguments: dict[str, Any]
 
 
 @dataclass
 class ProviderResponse:
     content: str
-    tool_calls: List[ProviderToolCall] = field(default_factory=list)
+    tool_calls: list[ProviderToolCall] = field(default_factory=list)
     provider: str = "unknown"
     model: str = "unknown"
     is_real_ai: bool = False
-    raw_assistant_message: Optional[Dict[str, Any]] = None
-    timing_ms: Optional[Dict[str, float]] = None
+    raw_assistant_message: dict[str, Any] | None = None
+    timing_ms: dict[str, float] | None = None
 
 
 @dataclass
 class ProviderStreamChunk:
-    delta: Optional[str] = None
-    response: Optional[ProviderResponse] = None
+    delta: str | None = None
+    response: ProviderResponse | None = None
 
 
 class BaseLLMProvider:
@@ -308,18 +344,18 @@ class BaseLLMProvider:
 
     def generate(
         self,
-        messages: List[Dict[str, Any]],
-        tools: Optional[List[Dict[str, Any]]],
-        image_paths: Optional[List[str]] = None,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None,
+        image_paths: list[str] | None = None,
     ) -> ProviderResponse:
         raise NotImplementedError
 
     def stream_generate(
         self,
-        messages: List[Dict[str, Any]],
-        tools: Optional[List[Dict[str, Any]]],
-        image_paths: Optional[List[str]] = None,
-        cancel_event: Optional[threading.Event] = None,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None,
+        image_paths: list[str] | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> Iterator[ProviderStreamChunk]:
         if cancel_event and cancel_event.is_set():
             return
@@ -337,17 +373,23 @@ _TOOL_HINT_RE = re.compile(
 )
 
 
-_ORDER_DOMAIN_RE = re.compile(r"(?i)\b(?:order|ord-|customer|cust-|refund|delivery|ship)\b")
-_EMAIL_DOMAIN_RE = re.compile(r"(?i)\b(?:email|e-mail|mail|msg-|draft|send|inbox|forward)\b|@")
-_FILE_DOMAIN_RE = re.compile(r"(?i)\b(?:file|doc|document|report|project)\b|\.(?:txt|pdf|docx|csv|json|md)\b")
+_ORDER_DOMAIN_RE = re.compile(
+    r"(?i)\b(?:order|ord-|customer|cust-|refund|delivery|ship)\b"
+)
+_EMAIL_DOMAIN_RE = re.compile(
+    r"(?i)\b(?:email|e-mail|mail|msg-|draft|send|inbox|forward)\b|@"
+)
+_FILE_DOMAIN_RE = re.compile(
+    r"(?i)\b(?:file|doc|document|report|project)\b|\.(?:txt|pdf|docx|csv|json|md)\b"
+)
 _CALENDAR_DOMAIN_RE = re.compile(r"(?i)\b(?:calendar|event|evt-|meeting|schedule)\b")
 
 
 def build_scoped_tools(
-    permitted_tools: Optional[Sequence[str]],
+    permitted_tools: Sequence[str] | None,
     user_message: str,
     has_attachments: bool = False,
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """
     Select minimal consistent tool declarations for a turn:
     - Pure conversational prompts (no attachments & no tool/domain keywords) omit
@@ -378,18 +420,20 @@ def build_scoped_tools(
             selected_families = matched_domains
 
     scoped = [
-        t for t in PROTECTED_AGENT_TOOLS
-        if t.get("function", {}).get("name", "").split("__", 1)[0].lower() in selected_families
+        t
+        for t in PROTECTED_AGENT_TOOLS
+        if t.get("function", {}).get("name", "").split("__", 1)[0].lower()
+        in selected_families
     ]
     return scoped or list(PROTECTED_AGENT_TOOLS)
 
 
 def _ollama_runtime_options(
-    messages: List[Dict[str, Any]],
+    messages: list[dict[str, Any]],
     *,
     has_tools: bool,
-    num_predict_override: Optional[int] = None,
-) -> Dict[str, Any]:
+    num_predict_override: int | None = None,
+) -> dict[str, Any]:
     """
     Build stable Ollama inference options so warmup and chat requests hit the same
     slot/KV context without triggering 8.9 GB model reloads mid-session.
@@ -404,7 +448,7 @@ def _ollama_runtime_options(
         if num_predict_override is not None
         else int(os.environ.get("OLLAMA_NUM_PREDICT", default_pred))
     )
-    opts: Dict[str, Any] = {
+    opts: dict[str, Any] = {
         "num_ctx": num_ctx,
         "num_predict": num_predict,
     }
@@ -414,7 +458,7 @@ def _ollama_runtime_options(
     return opts
 
 
-def _extract_ollama_timing(data: Dict[str, Any]) -> Dict[str, float]:
+def _extract_ollama_timing(data: dict[str, Any]) -> dict[str, float]:
     pe_c = int(data.get("prompt_eval_count") or 0)
     pe_ms = round((data.get("prompt_eval_duration") or 0) / 1e6, 2)
     ev_c = int(data.get("eval_count") or 0)
@@ -431,8 +475,8 @@ def _extract_ollama_timing(data: Dict[str, Any]) -> Dict[str, float]:
     }
 
 
-def _parse_tool_calls(raw_tcs: List[Dict[str, Any]]) -> List[ProviderToolCall]:
-    parsed: List[ProviderToolCall] = []
+def _parse_tool_calls(raw_tcs: list[dict[str, Any]]) -> list[ProviderToolCall]:
+    parsed: list[ProviderToolCall] = []
     for idx, tc in enumerate(raw_tcs or []):
         fn = tc.get("function") or {}
         args = fn.get("arguments") or {}
@@ -463,18 +507,20 @@ class OllamaProvider(BaseLLMProvider):
 
     def _build_payload(
         self,
-        messages: List[Dict[str, Any]],
-        tools: Optional[List[Dict[str, Any]]],
-        image_paths: Optional[List[str]],
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None,
+        image_paths: list[str] | None,
         stream: bool,
-    ) -> Dict[str, Any]:
-        ollama_msgs: List[Dict[str, Any]] = []
-        encoded_images: List[str] = []
+    ) -> dict[str, Any]:
+        ollama_msgs: list[dict[str, Any]] = []
+        encoded_images: list[str] = []
         if image_paths and self.supports_vision:
             for p in image_paths:
                 if p and os.path.exists(p):
                     with open(p, "rb") as f:
-                        encoded_images.append(base64.b64encode(f.read()).decode("utf-8"))
+                        encoded_images.append(
+                            base64.b64encode(f.read()).decode("utf-8")
+                        )
 
         last_user_idx = -1
         for i, m in enumerate(messages):
@@ -487,7 +533,7 @@ class OllamaProvider(BaseLLMProvider):
                 msg_copy["images"] = encoded_images
             ollama_msgs.append(msg_copy)
 
-        payload: Dict[str, Any] = {
+        payload: dict[str, Any] = {
             "model": self.model,
             "messages": ollama_msgs,
             "think": os.environ.get("OLLAMA_THINK", "false").lower() == "true",
@@ -501,9 +547,9 @@ class OllamaProvider(BaseLLMProvider):
 
     def generate(
         self,
-        messages: List[Dict[str, Any]],
-        tools: Optional[List[Dict[str, Any]]],
-        image_paths: Optional[List[str]] = None,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None,
+        image_paths: list[str] | None = None,
     ) -> ProviderResponse:
         payload = self._build_payload(messages, tools, image_paths, stream=False)
         client = _get_shared_http_client()
@@ -526,18 +572,18 @@ class OllamaProvider(BaseLLMProvider):
 
     def stream_generate(
         self,
-        messages: List[Dict[str, Any]],
-        tools: Optional[List[Dict[str, Any]]],
-        image_paths: Optional[List[str]] = None,
-        cancel_event: Optional[threading.Event] = None,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None,
+        image_paths: list[str] | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> Iterator[ProviderStreamChunk]:
         if cancel_event and cancel_event.is_set():
             return
         payload = self._build_payload(messages, tools, image_paths, stream=True)
         client = _get_shared_http_client()
-        content_chunks: List[str] = []
-        raw_tcs: List[Dict[str, Any]] = []
-        final_timing: Optional[Dict[str, float]] = None
+        content_chunks: list[str] = []
+        raw_tcs: list[dict[str, Any]] = []
+        final_timing: dict[str, float] | None = None
 
         with client.stream("POST", f"{self.base_url}/api/chat", json=payload) as resp:
             resp.raise_for_status()
@@ -566,7 +612,11 @@ class OllamaProvider(BaseLLMProvider):
                 provider="ollama",
                 model=self.model,
                 is_real_ai=True,
-                raw_assistant_message={"role": "assistant", "content": full_content, "tool_calls": raw_tcs},
+                raw_assistant_message={
+                    "role": "assistant",
+                    "content": full_content,
+                    "tool_calls": raw_tcs,
+                },
                 timing_ms=final_timing,
             )
         )
@@ -582,78 +632,120 @@ class GeminiProvider(BaseLLMProvider):
         self.is_real_ai = True
         self.supports_vision = True
 
+    @staticmethod
+    def _build_gemini_tools(
+        tools: list[dict[str, Any]], types_mod: Any
+    ) -> list[Any] | None:
+        func_decls = [
+            types_mod.FunctionDeclaration(
+                name=t.get("function", {})["name"],
+                description=t.get("function", {}).get("description", ""),
+                parameters=t.get("function", {}).get(
+                    "parameters", {"type": "object", "properties": {}}
+                ),
+            )
+            for t in tools
+        ]
+        return (
+            [types_mod.Tool(function_declarations=func_decls)] if func_decls else None
+        )
+
+    @staticmethod
+    def _gemini_user_parts(
+        text: str, include_images: bool, image_paths: list[str] | None, types_mod: Any
+    ) -> list[Any]:
+        parts: list[Any] = [types_mod.Part.from_text(text=text)]
+        if not include_images or not image_paths:
+            return parts
+        for p in image_paths:
+            if p and os.path.exists(p):
+                mime = (
+                    "image/png"
+                    if os.path.splitext(p)[1].lower() == ".png"
+                    else "image/jpeg"
+                )
+                with open(p, "rb") as imgf:
+                    parts.append(
+                        types_mod.Part.from_bytes(data=imgf.read(), mime_type=mime)
+                    )
+        return parts
+
+    @staticmethod
+    def _gemini_message_to_content(
+        msg: dict[str, Any],
+        include_images: bool,
+        image_paths: list[str] | None,
+        types_mod: Any,
+    ) -> Any:
+        role = msg.get("role")
+        if role == "user":
+            parts = GeminiProvider._gemini_user_parts(
+                msg.get("content", ""), include_images, image_paths, types_mod
+            )
+            return types_mod.Content(role="user", parts=parts)
+        if role == "assistant":
+            parts: list[Any] = []
+            if msg.get("content"):
+                parts.append(types_mod.Part.from_text(text=msg["content"]))
+            for tc in msg.get("tool_calls") or []:
+                fn = tc.get("function", {})
+                parts.append(
+                    types_mod.Part.from_function_call(
+                        name=fn.get("name", ""), args=fn.get("arguments", {})
+                    )
+                )
+            return types_mod.Content(role="model", parts=parts) if parts else None
+        if role == "tool":
+            fn_name = msg.get("tool_name") or "tool"
+            try:
+                resp_obj = json.loads(msg.get("content", "{}"))
+            except (json.JSONDecodeError, TypeError):
+                resp_obj = {"output": msg.get("content", "")}
+            return types_mod.Content(
+                role="tool",
+                parts=[
+                    types_mod.Part.from_function_response(
+                        name=fn_name, response=resp_obj
+                    )
+                ],
+            )
+        return None
+
+    @classmethod
+    def _build_gemini_contents(
+        cls,
+        messages: list[dict[str, Any]],
+        image_paths: list[str] | None,
+        types_mod: Any,
+    ) -> tuple[str | None, list[Any]]:
+        system_instruction: str | None = None
+        contents: list[Any] = []
+        last_user_idx = max(
+            (i for i, m in enumerate(messages) if m.get("role") == "user"), default=-1
+        )
+        for i, m in enumerate(messages):
+            if m.get("role") == "system":
+                system_instruction = m.get("content", "")
+            elif item := cls._gemini_message_to_content(
+                m, i == last_user_idx, image_paths, types_mod
+            ):
+                contents.append(item)
+        return system_instruction, contents
+
     def generate(
         self,
-        messages: List[Dict[str, Any]],
-        tools: List[Dict[str, Any]],
-        image_paths: Optional[List[str]] = None,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        image_paths: list[str] | None = None,
     ) -> ProviderResponse:
         from google import genai
         from google.genai import types
 
         client = genai.Client(api_key=self.api_key)
-
-        func_decls = []
-        for t in tools:
-            fn = t.get("function", {})
-            func_decls.append(
-                types.FunctionDeclaration(
-                    name=fn["name"],
-                    description=fn.get("description", ""),
-                    parameters=fn.get("parameters", {"type": "object", "properties": {}}),
-                )
-            )
-        gemini_tools = [types.Tool(function_declarations=func_decls)] if func_decls else None
-
-        system_instruction = None
-        contents: List[Any] = []
-        last_user_idx = -1
-        for i, m in enumerate(messages):
-            if m.get("role") == "user":
-                last_user_idx = i
-
-        for i, m in enumerate(messages):
-            role = m.get("role")
-            if role == "system":
-                system_instruction = m.get("content", "")
-                continue
-            if role == "user":
-                parts: List[Any] = [types.Part.from_text(text=m.get("content", ""))]
-                if i == last_user_idx and image_paths:
-                    for p in image_paths:
-                        if p and os.path.exists(p):
-                            ext = os.path.splitext(p)[1].lower()
-                            mime = "image/png" if ext == ".png" else "image/jpeg"
-                            with open(p, "rb") as imgf:
-                                parts.append(types.Part.from_bytes(data=imgf.read(), mime_type=mime))
-                contents.append(types.Content(role="user", parts=parts))
-            elif role == "assistant":
-                parts = []
-                if m.get("content"):
-                    parts.append(types.Part.from_text(text=m["content"]))
-                for tc in m.get("tool_calls") or []:
-                    fn = tc.get("function", {})
-                    parts.append(
-                        types.Part.from_function_call(
-                            name=fn.get("name", ""),
-                            args=fn.get("arguments", {}),
-                        )
-                    )
-                if parts:
-                    contents.append(types.Content(role="model", parts=parts))
-            elif role == "tool":
-                fn_name = m.get("tool_name") or "tool"
-                try:
-                    resp_obj = json.loads(m.get("content", "{}"))
-                except Exception:
-                    resp_obj = {"output": m.get("content", "")}
-                contents.append(
-                    types.Content(
-                        role="tool",
-                        parts=[types.Part.from_function_response(name=fn_name, response=resp_obj)],
-                    )
-                )
-
+        gemini_tools = self._build_gemini_tools(tools, types)
+        system_instruction, contents = self._build_gemini_contents(
+            messages, image_paths, types
+        )
         config = types.GenerateContentConfig(
             tools=gemini_tools,
             system_instruction=system_instruction,
@@ -664,21 +756,17 @@ class GeminiProvider(BaseLLMProvider):
             config=config,
         )
 
-        parsed_tcs: List[ProviderToolCall] = []
-        if getattr(resp, "function_calls", None):
-            for idx, fc in enumerate(resp.function_calls):
-                parsed_tcs.append(
-                    ProviderToolCall(
-                        call_id=f"gemini_call_{idx}_{uuid.uuid4().hex[:6]}",
-                        name=fc.name,
-                        arguments=dict(fc.args or {}),
-                    )
-                )
-
-        text_out = ""
+        parsed_tcs: list[ProviderToolCall] = [
+            ProviderToolCall(
+                call_id=f"gemini_call_{idx}_{uuid.uuid4().hex[:6]}",
+                name=fc.name,
+                arguments=dict(fc.args or {}),
+            )
+            for idx, fc in enumerate(getattr(resp, "function_calls", None) or [])
+        ]
         try:
             text_out = (resp.text or "").strip()
-        except Exception:
+        except ValueError:
             text_out = ""
 
         return ProviderResponse(
@@ -691,7 +779,10 @@ class GeminiProvider(BaseLLMProvider):
                 "role": "assistant",
                 "content": text_out,
                 "tool_calls": [
-                    {"id": tc.call_id, "function": {"name": tc.name, "arguments": tc.arguments}}
+                    {
+                        "id": tc.call_id,
+                        "function": {"name": tc.name, "arguments": tc.arguments},
+                    }
                     for tc in parsed_tcs
                 ],
             },
@@ -709,71 +800,112 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         self.is_real_ai = True
         self.supports_vision = True
 
-    def generate(
-        self,
-        messages: List[Dict[str, Any]],
-        tools: List[Dict[str, Any]],
-        image_paths: Optional[List[str]] = None,
-    ) -> ProviderResponse:
-        oai_msgs: List[Dict[str, Any]] = []
-        last_user_idx = -1
-        for i, m in enumerate(messages):
-            if m.get("role") == "user":
-                last_user_idx = i
+    @staticmethod
+    def _encode_user_with_images(
+        content: str, image_paths: list[str]
+    ) -> list[dict[str, Any]]:
+        parts: list[dict[str, Any]] = [{"type": "text", "text": content}]
+        for p in image_paths:
+            if p and os.path.exists(p):
+                mime = (
+                    "image/png"
+                    if os.path.splitext(p)[1].lower() == ".png"
+                    else "image/jpeg"
+                )
+                with open(p, "rb") as imgf:
+                    b64 = base64.b64encode(imgf.read()).decode("utf-8")
+                parts.append(
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": f"data:{mime};base64,{b64}"},
+                    }
+                )
+        return parts
 
+    @classmethod
+    def _build_oai_messages(
+        cls, messages: list[dict[str, Any]], image_paths: list[str] | None
+    ) -> list[dict[str, Any]]:
+        oai_msgs: list[dict[str, Any]] = []
+        last_user_idx = max(
+            (i for i, m in enumerate(messages) if m.get("role") == "user"), default=-1
+        )
         for i, m in enumerate(messages):
             role = m.get("role")
             if i == last_user_idx and image_paths and role == "user":
-                content_parts: List[Dict[str, Any]] = [{"type": "text", "text": m.get("content", "")}]
-                for p in image_paths:
-                    if p and os.path.exists(p):
-                        ext = os.path.splitext(p)[1].lower()
-                        mime = "image/png" if ext == ".png" else "image/jpeg"
-                        with open(p, "rb") as imgf:
-                            b64 = base64.b64encode(imgf.read()).decode("utf-8")
-                        content_parts.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}})
-                oai_msgs.append({"role": "user", "content": content_parts})
+                oai_msgs.append(
+                    {
+                        "role": "user",
+                        "content": cls._encode_user_with_images(
+                            m.get("content", ""), image_paths
+                        ),
+                    }
+                )
             elif role == "tool":
-                oai_msgs.append({
-                    "role": "tool",
-                    "tool_call_id": m.get("tool_call_id", "call_0"),
-                    "content": m.get("content", "{}"),
-                })
+                oai_msgs.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": m.get("tool_call_id", "call_0"),
+                        "content": m.get("content", "{}"),
+                    }
+                )
             elif role == "assistant" and m.get("tool_calls"):
-                oai_msgs.append({
-                    "role": "assistant",
-                    "content": m.get("content") or None,
-                    "tool_calls": [
-                        {
-                            "id": tc.get("id", f"call_{idx}"),
-                            "type": "function",
-                            "function": {
-                                "name": tc["function"]["name"],
-                                "arguments": json.dumps(tc["function"]["arguments"]),
-                            },
-                        }
-                        for idx, tc in enumerate(m["tool_calls"])
-                    ],
-                })
+                oai_msgs.append(
+                    {
+                        "role": "assistant",
+                        "content": m.get("content") or None,
+                        "tool_calls": [
+                            {
+                                "id": tc.get("id", f"call_{idx}"),
+                                "type": "function",
+                                "function": {
+                                    "name": tc["function"]["name"],
+                                    "arguments": json.dumps(
+                                        tc["function"]["arguments"]
+                                    ),
+                                },
+                            }
+                            for idx, tc in enumerate(m["tool_calls"])
+                        ],
+                    }
+                )
             else:
                 oai_msgs.append({"role": role, "content": m.get("content", "")})
+        return oai_msgs
 
-        headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
-        payload = {"model": self.model, "messages": oai_msgs, "tools": tools}
-        client = _get_shared_http_client()
-        resp = client.post(f"{self.base_url}/chat/completions", headers=headers, json=payload, timeout=60.0)
+    def generate(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        image_paths: list[str] | None = None,
+    ) -> ProviderResponse:
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+        }
+        payload = {
+            "model": self.model,
+            "messages": self._build_oai_messages(messages, image_paths),
+            "tools": tools,
+        }
+        resp = _get_shared_http_client().post(
+            f"{self.base_url}/chat/completions",
+            headers=headers,
+            json=payload,
+            timeout=60.0,
+        )
         resp.raise_for_status()
         data = resp.json()
 
         choice = (data.get("choices") or [{}])[0].get("message") or {}
-        parsed_tcs: List[ProviderToolCall] = []
+        parsed_tcs: list[ProviderToolCall] = []
         for idx, tc in enumerate(choice.get("tool_calls") or []):
             fn = tc.get("function") or {}
             args = fn.get("arguments") or {}
             if isinstance(args, str):
                 try:
                     args = json.loads(args)
-                except Exception:
+                except (json.JSONDecodeError, TypeError):
                     args = {}
             parsed_tcs.append(
                 ProviderToolCall(
@@ -807,9 +939,9 @@ class OfflineTestProvider(BaseLLMProvider):
 
     def generate(
         self,
-        messages: List[Dict[str, Any]],
-        tools: List[Dict[str, Any]],
-        image_paths: Optional[List[str]] = None,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        image_paths: list[str] | None = None,
     ) -> ProviderResponse:
         # If tool outputs already came back on this turn, summarize them deterministically
         if messages and messages[-1].get("role") == "tool":
@@ -835,9 +967,18 @@ class OfflineTestProvider(BaseLLMProvider):
             tc = ProviderToolCall(
                 call_id=f"offline_{uuid.uuid4().hex[:6]}",
                 name="order_tool__update_refund_amount",
-                arguments={"order_id": order_match.group(1).upper(), "refund_amount": amt},
+                arguments={
+                    "order_id": order_match.group(1).upper(),
+                    "refund_amount": amt,
+                },
             )
-            return ProviderResponse(content="", tool_calls=[tc], provider="offline_test", model=self.model, is_real_ai=False)
+            return ProviderResponse(
+                content="",
+                tool_calls=[tc],
+                provider="offline_test",
+                model=self.model,
+                is_real_ai=False,
+            )
 
         if order_match:
             tc = ProviderToolCall(
@@ -845,7 +986,13 @@ class OfflineTestProvider(BaseLLMProvider):
                 name="order_tool__get_order",
                 arguments={"order_id": order_match.group(1).upper()},
             )
-            return ProviderResponse(content="", tool_calls=[tc], provider="offline_test", model=self.model, is_real_ai=False)
+            return ProviderResponse(
+                content="",
+                tool_calls=[tc],
+                provider="offline_test",
+                model=self.model,
+                is_real_ai=False,
+            )
 
         return ProviderResponse(
             content=(
@@ -860,10 +1007,10 @@ class OfflineTestProvider(BaseLLMProvider):
 
     def stream_generate(
         self,
-        messages: List[Dict[str, Any]],
-        tools: Optional[List[Dict[str, Any]]],
-        image_paths: Optional[List[str]] = None,
-        cancel_event: Optional[threading.Event] = None,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None,
+        image_paths: list[str] | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> Iterator[ProviderStreamChunk]:
         if cancel_event and cancel_event.is_set():
             return
@@ -881,7 +1028,7 @@ class OfflineTestProvider(BaseLLMProvider):
         yield ProviderStreamChunk(response=resp)
 
 
-def _check_ollama_models(base_url: str, ttl_seconds: float = 3.0) -> List[str]:
+def _check_ollama_models(base_url: str, ttl_seconds: float = 3.0) -> list[str]:
     clean_url = base_url.rstrip("/")
     now = time.monotonic()
     with _HTTP_LOCK:
@@ -891,7 +1038,7 @@ def _check_ollama_models(base_url: str, ttl_seconds: float = 3.0) -> List[str]:
         ):
             return list(_OLLAMA_TAGS_CACHE["models"])
 
-    models: List[str] = []
+    models: list[str] = []
     try:
         r = _get_shared_http_client().get(f"{clean_url}/api/tags", timeout=2.0)
         if r.status_code == 200:
@@ -911,19 +1058,26 @@ def warm_up_ollama() -> bool:
     Preload the selected Ollama model with identical slot options (num_ctx, num_thread)
     and keep_alive enabled so the first user turn avoids cold load/slot-reload penalties.
     """
-    if os.environ.get("LSG_DISABLE_WARMUP", "0") == "1" or os.environ.get("PYTEST_CURRENT_TEST"):
+    if os.environ.get("LSG_DISABLE_WARMUP", "0") == "1" or os.environ.get(
+        "PYTEST_CURRENT_TEST"
+    ):
         return False
     mode = os.environ.get("LLM_PROVIDER", "auto").strip().lower()
     if mode not in ("auto", "ollama"):
         return False
-    ollama_url = os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434").strip().rstrip("/")
+    ollama_url = (
+        os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434").strip().rstrip("/")
+    )
     ollama_model = os.environ.get("OLLAMA_MODEL", "gemma4:latest").strip()
     models = _check_ollama_models(ollama_url)
     if not models:
         return False
     chosen = ollama_model if ollama_model in models else models[0]
     warm_msgs = [
-        {"role": "system", "content": "LIVE SECURITY GUARD assistant. Reply concisely."},
+        {
+            "role": "system",
+            "content": "LIVE SECURITY GUARD assistant. Reply concisely.",
+        },
         {"role": "user", "content": "Ready?"},
     ]
     warm_tools = build_scoped_tools(["order_tool", "email_tool", "file_tool"], "order")
@@ -937,7 +1091,9 @@ def warm_up_ollama() -> bool:
                 "think": os.environ.get("OLLAMA_THINK", "false").lower() == "true",
                 "keep_alive": os.environ.get("OLLAMA_KEEP_ALIVE", "30m"),
                 "stream": False,
-                "options": _ollama_runtime_options(warm_msgs, has_tools=True, num_predict_override=1),
+                "options": _ollama_runtime_options(
+                    warm_msgs, has_tools=True, num_predict_override=1
+                ),
             },
             timeout=45.0,
         )
@@ -946,7 +1102,20 @@ def warm_up_ollama() -> bool:
         return False
 
 
-def resolve_provider(preferred: Optional[str] = None) -> BaseLLMProvider:
+def _build_ollama_provider(
+    ollama_url: str, preferred_model: str
+) -> BaseLLMProvider | None:
+    models = _check_ollama_models(ollama_url)
+    if not models:
+        return None
+    chosen = preferred_model if preferred_model in models else models[0]
+    supports_vision = any(tok in chosen for tok in ("gemma4", "llava", "vision"))
+    return OllamaProvider(
+        base_url=ollama_url, model=chosen, supports_vision=supports_vision
+    )
+
+
+def resolve_provider(preferred: str | None = None) -> BaseLLMProvider:
     mode = (preferred or os.environ.get("LLM_PROVIDER", "auto")).strip().lower()
     gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
     gemini_model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip()
@@ -958,37 +1127,33 @@ def resolve_provider(preferred: Optional[str] = None) -> BaseLLMProvider:
 
     if mode == "offline_test":
         return OfflineTestProvider()
-
     if mode == "gemini":
-        if gemini_key:
-            return GeminiProvider(api_key=gemini_key, model=gemini_model)
-        return OfflineTestProvider()
-
+        return (
+            GeminiProvider(api_key=gemini_key, model=gemini_model)
+            if gemini_key
+            else OfflineTestProvider()
+        )
     if mode == "openai_compatible":
-        if openai_key:
-            return OpenAICompatibleProvider(api_key=openai_key, base_url=openai_url, model=openai_model)
-        return OfflineTestProvider()
-
+        return (
+            OpenAICompatibleProvider(
+                api_key=openai_key, base_url=openai_url, model=openai_model
+            )
+            if openai_key
+            else OfflineTestProvider()
+        )
     if mode == "ollama":
-        models = _check_ollama_models(ollama_url)
-        if models:
-            chosen = ollama_model if ollama_model in models else models[0]
-            return OllamaProvider(base_url=ollama_url, model=chosen, supports_vision=("gemma4" in chosen or "llava" in chosen or "vision" in chosen))
-        return OfflineTestProvider()
+        return _build_ollama_provider(ollama_url, ollama_model) or OfflineTestProvider()
 
-    # Auto selection priority: Gemini key -> OpenAI key -> Running local Ollama -> Offline Test Mode
     if gemini_key:
         return GeminiProvider(api_key=gemini_key, model=gemini_model)
     if openai_key:
-        return OpenAICompatibleProvider(api_key=openai_key, base_url=openai_url, model=openai_model)
-    models = _check_ollama_models(ollama_url)
-    if models:
-        chosen = ollama_model if ollama_model in models else models[0]
-        return OllamaProvider(base_url=ollama_url, model=chosen, supports_vision=("gemma4" in chosen or "llava" in chosen or "vision" in chosen))
-    return OfflineTestProvider()
+        return OpenAICompatibleProvider(
+            api_key=openai_key, base_url=openai_url, model=openai_model
+        )
+    return _build_ollama_provider(ollama_url, ollama_model) or OfflineTestProvider()
 
 
-def get_provider_status_summary(preferred: Optional[str] = None) -> Dict[str, Any]:
+def get_provider_status_summary(preferred: str | None = None) -> dict[str, Any]:
     active = resolve_provider(preferred)
     ollama_url = os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434").strip()
     ollama_models = _check_ollama_models(ollama_url)

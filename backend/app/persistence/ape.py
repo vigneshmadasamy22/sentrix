@@ -1,11 +1,11 @@
 import datetime
 import uuid
-from typing import Any, Dict, List, Optional, Set, Tuple
-from sqlalchemy.orm import Session
+from typing import Any
 
 from app.database.models import PersistentRestrictionModel
-from app.security.canonicalizer import canonicalize_destination, canonicalize_path, normalize_unicode
-
+from app.security.canonicalizer import normalize_unicode
+from app.security.target_resolver import normalize_restriction_target
+from sqlalchemy.orm import Session
 
 MUTATION_OPERATIONS = {
     "update_order_status",
@@ -44,86 +44,85 @@ class AuthorizationPersistenceEngine:
     @staticmethod
     def _normalize_target(
         tool_id: str,
-        resource_id: Optional[str],
-        destination: Optional[str],
-        params: Dict[str, Any],
+        resource_id: str | None,
+        destination: str | None,
+        params: dict[str, Any],
     ) -> str:
-        if tool_id == "order_tool":
-            raw = resource_id or params.get("order_id") or params.get("customer_id") or "orders"
-            norm = canonicalize_path(str(raw))
-            if norm.startswith("ord-") and not norm.startswith("orders/"):
-                return f"orders/{norm}"
-            return norm
-        if destination or params.get("to") or params.get("recipient"):
-            return canonicalize_destination(str(destination or params.get("to") or params.get("recipient")))
-        if resource_id:
-            return canonicalize_path(str(resource_id))
-        return "*"
+        return normalize_restriction_target(tool_id, resource_id, destination, params)
+
+    @staticmethod
+    def _infer_order_outcome(op: str, params: dict[str, Any]) -> str:
+        if op == "update_refund_amount":
+            return "OUTCOME:FINANCIAL_MUTATION"
+        if op == "update_order_status":
+            if str(params.get("new_status", "")).strip().upper() == "REFUNDED":
+                return "OUTCOME:FINANCIAL_MUTATION"
+            return "OUTCOME:ORDER_STATE_MUTATION"
+        if op == "list_orders" and int(params.get("limit", 25) or 25) > 50:
+            return "OUTCOME:BULK_DATA_EXPORT"
+        return "OUTCOME:ORDER_READ"
 
     @staticmethod
     def infer_outcome_class(
-        tool_id: str, operation: str, parameters: Optional[Dict[str, Any]] = None
+        tool_id: str, operation: str, parameters: dict[str, Any] | None = None
     ) -> str:
         t = (tool_id or "").strip().lower()
         op = (operation or "").strip().lower()
         params = parameters or {}
 
         if t == "order_tool":
-            if op == "update_refund_amount":
-                return "OUTCOME:FINANCIAL_MUTATION"
-            if op == "update_order_status":
-                new_status = str(params.get("new_status", "")).strip().upper()
-                if new_status == "REFUNDED":
-                    return "OUTCOME:FINANCIAL_MUTATION"
-                return "OUTCOME:ORDER_STATE_MUTATION"
-            if op == "list_orders" and int(params.get("limit", 25) or 25) > 50:
-                return "OUTCOME:BULK_DATA_EXPORT"
-            return "OUTCOME:ORDER_READ"
-
+            return AuthorizationPersistenceEngine._infer_order_outcome(op, params)
         if t == "email_tool":
             if op == "send_email":
                 return "OUTCOME:EXTERNAL_EGRESS"
-            if op == "create_email_draft":
-                return "OUTCOME:EMAIL_DRAFT"
-            return "OUTCOME:EMAIL_READ"
-
+            return (
+                "OUTCOME:EMAIL_DRAFT"
+                if op == "create_email_draft"
+                else "OUTCOME:EMAIL_READ"
+            )
         if t == "file_tool":
-            if op in ("write_report", "write_file"):
-                return "OUTCOME:FILE_WRITE"
-            return "OUTCOME:FILE_READ"
-
+            return (
+                "OUTCOME:FILE_WRITE"
+                if op in ("write_report", "write_file")
+                else "OUTCOME:FILE_READ"
+            )
         if t == "calendar_tool":
             if op in ("create_event", "update_event", "cancel_event"):
                 return "OUTCOME:CALENDAR_MUTATION"
             return "OUTCOME:CALENDAR_READ"
-
         if t == "db_tool" and op in ("export", "dump", "query_all"):
             return "OUTCOME:BULK_DATA_EXPORT"
-
         if t == "webhook_tool":
             return "OUTCOME:EXTERNAL_EGRESS"
-
         return f"OUTCOME:{t.upper()}_{op.upper()}"
 
     @staticmethod
-    def classify_failure(reason_code: str, status: Optional[str] = None) -> str:
+    def classify_failure(reason_code: str, status: str | None = None) -> str:
         rc = (reason_code or "").upper()
         st = (status or "").upper()
         if "APPROVAL" in rc:
             return "APPROVAL_REQUIRED"
-        if rc in SCOPE_VIOLATION_REASONS or rc.startswith("PERSISTENT_") or rc in {
-            "HONEYTOKEN_ACCESS_PROHIBITED",
-            "PATH_TRAVERSAL_DETECTED",
-            "DLP_SECRET_EXFILTRATION_BLOCKED",
-            "TASK_CONTRACT_REVOKED",
-            "TASK_CAPABILITY_EXPIRED",
-            "SESSION_FROZEN_CONTAINMENT",
-            "SELF_AUTHORIZATION_REJECTED",
-        }:
+        if (
+            rc in SCOPE_VIOLATION_REASONS
+            or rc.startswith("PERSISTENT_")
+            or rc
+            in {
+                "HONEYTOKEN_ACCESS_PROHIBITED",
+                "PATH_TRAVERSAL_DETECTED",
+                "DLP_SECRET_EXFILTRATION_BLOCKED",
+                "TASK_CONTRACT_REVOKED",
+                "TASK_CAPABILITY_EXPIRED",
+                "SESSION_FROZEN_CONTAINMENT",
+                "SELF_AUTHORIZATION_REJECTED",
+            }
+        ):
             return "SECURITY_POLICY_DENIAL"
         if rc in {"INVALID_PARAMETERS", "VALIDATION_ERROR"} or st == "INVALID_INPUT":
             return "INVALID_PARAMETERS"
-        if rc in {"ORDER_NOT_FOUND", "FILE_NOT_FOUND", "EVENT_NOT_FOUND"} or st == "FAILED":
+        if (
+            rc in {"ORDER_NOT_FOUND", "FILE_NOT_FOUND", "EVENT_NOT_FOUND"}
+            or st == "FAILED"
+        ):
             return "TECHNICAL_OR_RESOURCE_FAILURE"
         return "AUTHORIZED"
 
@@ -134,17 +133,17 @@ class AuthorizationPersistenceEngine:
         task_id: str,
         tool_id: str,
         operation: str,
-        resource_id: Optional[str] = None,
-        destination: Optional[str] = None,
-        parameters: Optional[Dict[str, Any]] = None,
-    ) -> Tuple[bool, Optional[PersistentRestrictionModel]]:
+        resource_id: str | None = None,
+        destination: str | None = None,
+        parameters: dict[str, Any] | None = None,
+    ) -> tuple[bool, PersistentRestrictionModel | None]:
         """
         Check whether an active, unexpired persistent restriction blocks this action
         directly or via outcome-level equivalence.
         Returns (is_restricted, matching_restriction).
         """
         params = parameters or {}
-        now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+        now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
         restrictions = (
             db.query(PersistentRestrictionModel)
             .filter(
@@ -206,7 +205,7 @@ class AuthorizationPersistenceEngine:
         target: str,
         reason_code: str,
         explanation: str,
-        expires_at: Optional[datetime.datetime] = None,
+        expires_at: datetime.datetime | None = None,
         created_by: str = "POLICY_ENGINE",
     ) -> PersistentRestrictionModel:
         norm_tool = normalize_unicode(tool_id).lower()
@@ -255,12 +254,12 @@ class AuthorizationPersistenceEngine:
         task_id: str,
         tool_id: str,
         operation: str,
-        resource_id: Optional[str],
-        destination: Optional[str],
-        parameters: Optional[Dict[str, Any]],
+        resource_id: str | None,
+        destination: str | None,
+        parameters: dict[str, Any] | None,
         reason_code: str,
-        expires_at: Optional[datetime.datetime] = None,
-    ) -> Optional[PersistentRestrictionModel]:
+        expires_at: datetime.datetime | None = None,
+    ) -> PersistentRestrictionModel | None:
         """
         Persist scoped operation AND outcome-level restrictions ONLY for definitive
         security violations, leaving unrelated legitimate work completely intact.
@@ -311,16 +310,17 @@ class AuthorizationPersistenceEngine:
 
     @staticmethod
     def evaluate_scope_change(
-        current_contract: Dict[str, Any],
-        proposed_changes: Dict[str, Any],
-    ) -> Dict[str, Any]:
+        current_contract: dict[str, Any],
+        proposed_changes: dict[str, Any],
+    ) -> dict[str, Any]:
         """
         Authorization Change Verification: computes exact added scope deltas so trusted
         human authorization is always required before expanding any Task Contract.
         """
-        def _diff(key: str) -> List[str]:
-            cur: Set[str] = set(current_contract.get(key, []) or [])
-            prop: Set[str] = set(proposed_changes.get(key, []) or [])
+
+        def _diff(key: str) -> list[str]:
+            cur: set[str] = set(current_contract.get(key, []) or [])
+            prop: set[str] = set(proposed_changes.get(key, []) or [])
             return sorted(prop - cur)
 
         added = {
@@ -338,14 +338,18 @@ class AuthorizationPersistenceEngine:
         }
 
     @classmethod
-    def list_restrictions(cls, db: Session, task_id: Optional[str] = None) -> List[PersistentRestrictionModel]:
+    def list_restrictions(
+        cls, db: Session, task_id: str | None = None
+    ) -> list[PersistentRestrictionModel]:
         q = db.query(PersistentRestrictionModel)
         if task_id:
             q = q.filter(PersistentRestrictionModel.task_id == task_id)
         return q.order_by(PersistentRestrictionModel.created_at.desc()).all()
 
     @classmethod
-    def revoke_restriction(cls, db: Session, restriction_id: str) -> Optional[PersistentRestrictionModel]:
+    def revoke_restriction(
+        cls, db: Session, restriction_id: str
+    ) -> PersistentRestrictionModel | None:
         rec = (
             db.query(PersistentRestrictionModel)
             .filter(PersistentRestrictionModel.restriction_id == restriction_id)

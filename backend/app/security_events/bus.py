@@ -4,8 +4,7 @@ import queue
 import threading
 import uuid
 from collections import deque
-from typing import Any, Deque, Dict, List, Optional
-
+from typing import Any
 
 VALID_EVENT_TYPES = {
     "AI_LISTENING",
@@ -32,8 +31,8 @@ class SecurityEventBus:
 
     def __init__(self, max_history_per_session: int = 200):
         self._lock = threading.Lock()
-        self._history: Dict[str, Deque[Dict[str, Any]]] = {}
-        self._subscribers: Dict[str, List[queue.Queue]] = {}
+        self._history: dict[str, deque[dict[str, Any]]] = {}
+        self._subscribers: dict[str, list[queue.Queue]] = {}
         self._max_history = max_history_per_session
 
     def emit(
@@ -43,20 +42,20 @@ class SecurityEventBus:
         task_id: str,
         event_type: str,
         message: str,
-        request_id: Optional[str] = None,
+        request_id: str | None = None,
         severity: str = "INFO",
-        source: Optional[str] = None,
-        risk_category: Optional[str] = None,
-        tool_id: Optional[str] = None,
-        operation: Optional[str] = None,
-        action_id: Optional[str] = None,
-        decision: Optional[str] = None,
-        reason_code: Optional[str] = None,
-        adapter_invoked: Optional[bool] = None,
-        state_unchanged: Optional[bool] = None,
-        sip_evidence_id: Optional[str] = None,
-        trace_id: Optional[str] = None,
-    ) -> Dict[str, Any]:
+        source: str | None = None,
+        risk_category: str | None = None,
+        tool_id: str | None = None,
+        operation: str | None = None,
+        action_id: str | None = None,
+        decision: str | None = None,
+        reason_code: str | None = None,
+        adapter_invoked: bool | None = None,
+        state_unchanged: bool | None = None,
+        sip_evidence_id: str | None = None,
+        trace_id: str | None = None,
+    ) -> dict[str, Any]:
         etype = event_type if event_type in VALID_EVENT_TYPES else "TASK_FAILED"
         evt = {
             "event_id": f"evt_{uuid.uuid4().hex[:12]}",
@@ -77,7 +76,7 @@ class SecurityEventBus:
             "sip_evidence_id": sip_evidence_id,
             "message": message,
             "trace_id": trace_id,
-            "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "timestamp": datetime.datetime.now(datetime.UTC).isoformat(),
         }
 
         with self._lock:
@@ -88,15 +87,15 @@ class SecurityEventBus:
         for sub_q in subs:
             try:
                 sub_q.put_nowait(evt)
-            except Exception:
+            except queue.Full:
                 pass
 
         return evt
 
-    def list_recent(self, session_id: str, limit: int = 50) -> List[Dict[str, Any]]:
+    def list_recent(self, session_id: str, limit: int = 50) -> list[dict[str, Any]]:
         with self._lock:
             hist = list(self._history.get(session_id, []))
-        return hist[-max(1, limit):]
+        return hist[-max(1, limit) :]
 
     def subscribe(self, session_id: str) -> queue.Queue:
         q: queue.Queue = queue.Queue(maxsize=250)
@@ -125,15 +124,19 @@ class SecurityEventBus:
         q = self.subscribe(session_id)
         try:
             yield ": connected\n\n"
-            now_utc = datetime.datetime.now(datetime.timezone.utc)
+            now_utc = datetime.datetime.now(datetime.UTC)
             for evt in self.list_recent(session_id, limit=10):
-                if evt.get("event_type") in {"PROMPT_INJECTION_SUSPECTED", "TOOL_ACTION_BLOCKED", "HUMAN_APPROVAL_REQUIRED"}:
+                if evt.get("event_type") in {
+                    "PROMPT_INJECTION_SUSPECTED",
+                    "TOOL_ACTION_BLOCKED",
+                    "HUMAN_APPROVAL_REQUIRED",
+                }:
                     try:
                         ts = datetime.datetime.fromisoformat(evt["timestamp"])
                         if (now_utc - ts).total_seconds() <= 10.0:
                             yield f"event: security_event\ndata: {json.dumps(evt)}\n\n"
-                    except Exception:
-                        pass
+                    except (KeyError, TypeError, ValueError):
+                        continue
 
             while True:
                 try:

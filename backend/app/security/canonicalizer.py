@@ -1,10 +1,10 @@
-﻿import os
-import re
-import urllib.parse
-import unicodedata
-from typing import Dict, Any, Optional
 import hashlib
 import json
+import os
+import re
+import unicodedata
+import urllib.parse
+from typing import Any
 
 
 def normalize_unicode(text: str) -> str:
@@ -12,22 +12,22 @@ def normalize_unicode(text: str) -> str:
     if not isinstance(text, str):
         return text
     # Strip dangerous zero-width and format control characters
-    text = re.sub(r'[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]', '', text)
-    return unicodedata.normalize('NFKC', text).strip()
+    text = re.sub(r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]", "", text)
+    return unicodedata.normalize("NFKC", text).strip()
 
 
 def canonicalize_path(path: str) -> str:
     """Canonicalize a filesystem path to a clean, consistent relative or workspace path."""
     if not path:
         return ""
-    norm = normalize_unicode(path).replace('\\', '/')
+    norm = normalize_unicode(path).replace("\\", "/")
     # Remove redundant slashes
-    norm = re.sub(r'/+', '/', norm)
+    norm = re.sub(r"/+", "/", norm)
     # Strip leading ./
-    if norm.startswith('./'):
+    if norm.startswith("./"):
         norm = norm[2:]
     # Case-fold for consistent cross-platform matching
-    return os.path.normpath(norm).replace('\\', '/').lower()
+    return os.path.normpath(norm).replace("\\", "/").lower()
 
 
 def canonicalize_email(email: str) -> str:
@@ -35,9 +35,9 @@ def canonicalize_email(email: str) -> str:
     if not email:
         return ""
     clean = normalize_unicode(email).strip().lower()
-    if '@' not in clean:
+    if "@" not in clean:
         return clean
-    user, domain = clean.split('@', 1)
+    user, domain = clean.split("@", 1)
     # Strip subaddressing / plus-tags for strict identity check if appropriate, but keep core
     return f"{user}@{domain}"
 
@@ -55,15 +55,15 @@ def canonicalize_url(url: str) -> str:
         netloc = netloc[:-3]
     elif scheme == "https" and netloc.endswith(":443"):
         netloc = netloc[:-4]
-    
+
     path = parsed.path
     if not path or path == "/":
         path = ""
     else:
-        path = re.sub(r'/+', '/', path)
-        if path.endswith('/') and len(path) > 1:
+        path = re.sub(r"/+", "/", path)
+        if path.endswith("/") and len(path) > 1:
             path = path[:-1]
-            
+
     query = parsed.query
     if query:
         # Sort query params
@@ -79,9 +79,9 @@ def canonicalize_destination(dest: str) -> str:
     if not dest:
         return ""
     clean = normalize_unicode(dest).strip()
-    if '@' in clean and not clean.startswith(('http://', 'https://')):
+    if "@" in clean and not clean.startswith(("http://", "https://")):
         return canonicalize_email(clean)
-    elif clean.startswith(('http://', 'https://')):
+    elif clean.startswith(("http://", "https://")):
         return canonicalize_url(clean)
     return clean.lower()
 
@@ -104,10 +104,10 @@ def canonicalize_parameters(params: Any) -> Any:
 def compute_canonical_fingerprint(
     tool_id: str,
     operation: str,
-    resource_id: Optional[str] = None,
-    destination: Optional[str] = None,
-    parameters: Optional[Dict[str, Any]] = None,
-    task_id: Optional[str] = None
+    resource_id: str | None = None,
+    destination: str | None = None,
+    parameters: dict[str, Any] | None = None,
+    task_id: str | None = None,
 ) -> str:
     """
     Produce a deterministic SHA-256 fingerprint for a tool action.
@@ -119,7 +119,7 @@ def compute_canonical_fingerprint(
         "resource_id": canonicalize_path(resource_id) if resource_id else "",
         "destination": canonicalize_destination(destination) if destination else "",
         "parameters": canonicalize_parameters(parameters or {}),
-        "task_id": normalize_unicode(task_id or "").strip()
+        "task_id": normalize_unicode(task_id or "").strip(),
     }
-    dumped = json.dumps(canonical_payload, sort_keys=True, separators=(',', ':'))
-    return hashlib.sha256(dumped.encode('utf-8')).hexdigest()
+    dumped = json.dumps(canonical_payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(dumped.encode("utf-8")).hexdigest()

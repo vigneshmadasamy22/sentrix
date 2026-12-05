@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Wrench, ShieldCheck, ShieldOff, Lock, Database } from 'lucide-react';
 import { api } from '../services/api';
-import { RegisteredTool } from '../types';
+import { getErrorMessage, RegisteredTool } from '../types';
 
 function classifyToolStatus(tool: RegisteredTool): {
   label: string;
@@ -60,15 +60,29 @@ export const ConnectedToolsView: React.FC = () => {
     try {
       const data = await api.getTools();
       setTools(data);
-    } catch (e: any) {
-      setErrorMsg(e.message);
+    } catch (e: unknown) {
+      setErrorMsg(getErrorMessage(e, 'Failed to load tools'));
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadTools();
+    let active = true;
+    const fetchInitial = async () => {
+      try {
+        const data = await api.getTools();
+        if (active) setTools(data);
+      } catch (e: unknown) {
+        if (active) setErrorMsg(getErrorMessage(e, 'Failed to load tools'));
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    void fetchInitial();
+    return () => {
+      active = false;
+    };
   }, []);
 
   const toggleQuarantine = async (tool: RegisteredTool) => {
@@ -79,8 +93,8 @@ export const ConnectedToolsView: React.FC = () => {
         await api.quarantineTool(tool.tool_id, 'Quarantined via Connected Tools');
       }
       await loadTools();
-    } catch (e: any) {
-      setErrorMsg(e.message);
+    } catch (e: unknown) {
+      setErrorMsg(getErrorMessage(e, 'Failed to update tool quarantine state'));
     }
   };
 

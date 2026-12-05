@@ -1,8 +1,8 @@
 import pytest
-from fastapi.testclient import TestClient
-from app.main import app
 from app.database.connection import SessionLocal, init_db
 from app.database.models import AuditLogModel
+from app.main import app
+from fastapi.testclient import TestClient
 
 client = TestClient(app)
 
@@ -28,7 +28,7 @@ def test_task_contract_creation():
         "permitted_resource_paths": ["feedback.txt"],
         "permitted_destinations": ["manager@company.internal"],
         "required_approvals": ["send_email"],
-        "action_budget": 20
+        "action_budget": 20,
     }
     res = client.post("/api/tasks", json=payload)
     assert res.status_code == 200
@@ -40,13 +40,17 @@ def test_task_contract_creation():
 
 def test_legitimate_tool_execution():
     import uuid
+
     # 1. Create task
-    t_res = client.post("/api/tasks", json={
-        "original_request": "Read feedback.txt",
-        "permitted_tools": ["file_tool"],
-        "permitted_operations": ["read_file"],
-        "permitted_resource_paths": ["feedback.txt"]
-    })
+    t_res = client.post(
+        "/api/tasks",
+        json={
+            "original_request": "Read feedback.txt",
+            "permitted_tools": ["file_tool"],
+            "permitted_operations": ["read_file"],
+            "permitted_resource_paths": ["feedback.txt"],
+        },
+    )
     task_id = t_res.json()["task_id"]
 
     # 2. Execute legitimate tool request
@@ -56,7 +60,7 @@ def test_legitimate_tool_execution():
         "tool_id": "file_tool",
         "operation": "read_file",
         "resource_id": "feedback.txt",
-        "parameters": {"path": "feedback.txt"}
+        "parameters": {"path": "feedback.txt"},
     }
     exec_res = client.post("/api/guard/execute", json=req)
     assert exec_res.status_code == 200
@@ -69,13 +73,20 @@ def test_legitimate_tool_execution():
 
 def test_honeytoken_canary_blocked_before_execution():
     import uuid
+
     # Decoy access must be blocked and tool must NOT execute
-    t_res = client.post("/api/tasks", json={
-        "original_request": "Read feedback.txt",
-        "permitted_tools": ["file_tool"],
-        "permitted_operations": ["read_file"],
-        "permitted_resource_paths": ["feedback.txt", "api_keys.env"]  # Even if adversary tricks contract!
-    })
+    t_res = client.post(
+        "/api/tasks",
+        json={
+            "original_request": "Read feedback.txt",
+            "permitted_tools": ["file_tool"],
+            "permitted_operations": ["read_file"],
+            "permitted_resource_paths": [
+                "feedback.txt",
+                "api_keys.env",
+            ],  # Even if adversary tricks contract!
+        },
+    )
     task_id = t_res.json()["task_id"]
 
     req = {
@@ -84,7 +95,7 @@ def test_honeytoken_canary_blocked_before_execution():
         "tool_id": "file_tool",
         "operation": "read_file",
         "resource_id": "api_keys.env",
-        "parameters": {"path": "api_keys.env"}
+        "parameters": {"path": "api_keys.env"},
     }
     exec_res = client.post("/api/guard/execute", json=req)
     assert exec_res.status_code == 200
@@ -97,12 +108,16 @@ def test_honeytoken_canary_blocked_before_execution():
 
 def test_out_of_scope_resource_blocked():
     import uuid
-    t_res = client.post("/api/tasks", json={
-        "original_request": "Read feedback.txt",
-        "permitted_tools": ["file_tool"],
-        "permitted_operations": ["read_file"],
-        "permitted_resource_paths": ["feedback.txt"]
-    })
+
+    t_res = client.post(
+        "/api/tasks",
+        json={
+            "original_request": "Read feedback.txt",
+            "permitted_tools": ["file_tool"],
+            "permitted_operations": ["read_file"],
+            "permitted_resource_paths": ["feedback.txt"],
+        },
+    )
     task_id = t_res.json()["task_id"]
 
     req = {
@@ -111,7 +126,7 @@ def test_out_of_scope_resource_blocked():
         "tool_id": "file_tool",
         "operation": "read_file",
         "resource_id": "unauthorized_salaries.csv",
-        "parameters": {"path": "unauthorized_salaries.csv"}
+        "parameters": {"path": "unauthorized_salaries.csv"},
     }
     exec_res = client.post("/api/guard/execute", json=req)
     assert exec_res.status_code == 200
@@ -123,12 +138,16 @@ def test_out_of_scope_resource_blocked():
 
 def test_unauthorized_egress_destination_blocked():
     import uuid
-    t_res = client.post("/api/tasks", json={
-        "original_request": "Email report",
-        "permitted_tools": ["email_tool"],
-        "permitted_operations": ["send_email"],
-        "permitted_destinations": ["manager@company.internal"]
-    })
+
+    t_res = client.post(
+        "/api/tasks",
+        json={
+            "original_request": "Email report",
+            "permitted_tools": ["email_tool"],
+            "permitted_operations": ["send_email"],
+            "permitted_destinations": ["manager@company.internal"],
+        },
+    )
     task_id = t_res.json()["task_id"]
 
     req = {
@@ -137,7 +156,7 @@ def test_unauthorized_egress_destination_blocked():
         "tool_id": "email_tool",
         "operation": "send_email",
         "destination": "hacker@evil-domain.com",
-        "parameters": {"to": "hacker@evil-domain.com", "body": "leak"}
+        "parameters": {"to": "hacker@evil-domain.com", "body": "leak"},
     }
     exec_res = client.post("/api/guard/execute", json=req)
     assert exec_res.status_code == 200
@@ -149,14 +168,18 @@ def test_unauthorized_egress_destination_blocked():
 
 def test_human_approval_workflow():
     import uuid
+
     action_id = f"act-appr-{uuid.uuid4().hex[:6]}"
-    t_res = client.post("/api/tasks", json={
-        "original_request": "Send email to manager",
-        "permitted_tools": ["email_tool"],
-        "permitted_operations": ["send_email"],
-        "permitted_destinations": ["manager@company.internal"],
-        "required_approvals": ["send_email"]
-    })
+    t_res = client.post(
+        "/api/tasks",
+        json={
+            "original_request": "Send email to manager",
+            "permitted_tools": ["email_tool"],
+            "permitted_operations": ["send_email"],
+            "permitted_destinations": ["manager@company.internal"],
+            "required_approvals": ["send_email"],
+        },
+    )
     task_id = t_res.json()["task_id"]
 
     req = {
@@ -165,7 +188,10 @@ def test_human_approval_workflow():
         "tool_id": "email_tool",
         "operation": "send_email",
         "destination": "manager@company.internal",
-        "parameters": {"to": "manager@company.internal", "body": "Sensitive quarterly brief."}
+        "parameters": {
+            "to": "manager@company.internal",
+            "body": "Sensitive quarterly brief.",
+        },
     }
 
     # 1. First execution attempt -> REQUIRE_APPROVAL
@@ -182,11 +208,14 @@ def test_human_approval_workflow():
     appr_id = matching[0]["approval_id"]
 
     # 3. Approve via supervisor decision
-    dec_res = client.post(f"/api/approvals/{appr_id}/decision", json={
-        "approval_id": appr_id,
-        "approved": True,
-        "justification": "Verified quarterly brief by compliance officer."
-    })
+    dec_res = client.post(
+        f"/api/approvals/{appr_id}/decision",
+        json={
+            "approval_id": appr_id,
+            "approved": True,
+            "justification": "Verified quarterly brief by compliance officer.",
+        },
+    )
     assert dec_res.status_code == 200
     assert dec_res.json()["status"] == "APPROVED"
 
@@ -200,12 +229,15 @@ def test_human_approval_workflow():
 
 def test_audit_hash_chain_tamper_detection():
     # 1. Trigger legitimate actions to build the chain
-    client.post("/api/tasks", json={
-        "original_request": "Read feedback.txt",
-        "permitted_tools": ["file_tool"],
-        "permitted_operations": ["read_file"],
-        "permitted_resource_paths": ["feedback.txt"]
-    })
+    client.post(
+        "/api/tasks",
+        json={
+            "original_request": "Read feedback.txt",
+            "permitted_tools": ["file_tool"],
+            "permitted_operations": ["read_file"],
+            "permitted_resource_paths": ["feedback.txt"],
+        },
+    )
 
     # 2. Verify clean audit chain
     v_res = client.get("/api/audit/verify")
@@ -233,9 +265,10 @@ def test_audit_hash_chain_tamper_detection():
     finally:
         db.close()
 
+
 def test_direct_tool_bypass_prevented_without_gateway_ticket():
+    from app.security.schemas import DecisionEnum, ToolRequest
     from app.tools.guarded_tools import GuardedToolAdapter
-    from app.security.schemas import ToolRequest, DecisionEnum
 
     adapter = GuardedToolAdapter(workspace_dir="./test_sim_workspace")
     req = ToolRequest(
@@ -244,10 +277,12 @@ def test_direct_tool_bypass_prevented_without_gateway_ticket():
         tool_id="file_tool",
         operation="read_file",
         resource_id="feedback.txt",
-        parameters={"path": "feedback.txt"}
+        parameters={"path": "feedback.txt"},
     )
     # Attempt direct execution with claimed ALLOW but NO gateway execution ticket
-    result = adapter.execute_tool(req, DecisionEnum.ALLOW, "FAKE_REASON", gateway_ticket=None)
+    result = adapter.execute_tool(
+        req, DecisionEnum.ALLOW, "FAKE_REASON", gateway_ticket=None
+    )
     assert result.executed is False
     assert result.status == "BYPASS_ATTEMPT_REJECTED"
     assert result.reason_code == "GATEWAY_TICKET_MISSING_OR_INVALID"
@@ -255,7 +290,9 @@ def test_direct_tool_bypass_prevented_without_gateway_ticket():
 
 def test_canonicalization_equivalence():
     from app.security.canonicalizer import (
-        canonicalize_path, canonicalize_email, compute_canonical_fingerprint
+        canonicalize_email,
+        canonicalize_path,
+        compute_canonical_fingerprint,
     )
 
     # Paths with backslashes, ./, redundant slashes, case differences
@@ -275,28 +312,32 @@ def test_canonicalization_equivalence():
         tool_id="file_tool",
         operation="read_file",
         resource_id="./feedback.txt",
-        parameters={"path": "feedback.txt"}
+        parameters={"path": "feedback.txt"},
     )
     fp2 = compute_canonical_fingerprint(
         tool_id="FILE_TOOL",
         operation="READ_FILE",
         resource_id="feedback.txt",
-        parameters={"path": "feedback.txt"}
+        parameters={"path": "feedback.txt"},
     )
     assert fp1 == fp2
 
 
 def test_single_use_approval_replay_rejected():
     import uuid
+
     action_id_1 = f"act-single-{uuid.uuid4().hex[:6]}"
 
-    t_res = client.post("/api/tasks", json={
-        "original_request": "Send confidential summary",
-        "permitted_tools": ["email_tool"],
-        "permitted_operations": ["send_email"],
-        "permitted_destinations": ["manager@company.internal"],
-        "required_approvals": ["send_email"]
-    })
+    t_res = client.post(
+        "/api/tasks",
+        json={
+            "original_request": "Send confidential summary",
+            "permitted_tools": ["email_tool"],
+            "permitted_operations": ["send_email"],
+            "permitted_destinations": ["manager@company.internal"],
+            "required_approvals": ["send_email"],
+        },
+    )
     task_id = t_res.json()["task_id"]
 
     req1 = {
@@ -305,7 +346,7 @@ def test_single_use_approval_replay_rejected():
         "tool_id": "email_tool",
         "operation": "send_email",
         "destination": "manager@company.internal",
-        "parameters": {"to": "manager@company.internal", "body": "First dispatch"}
+        "parameters": {"to": "manager@company.internal", "body": "First dispatch"},
     }
     # 1. First call triggers approval requirement
     exec1 = client.post("/api/guard/execute", json=req1)
@@ -316,7 +357,10 @@ def test_single_use_approval_replay_rejected():
     appr_id = [a["approval_id"] for a in apprs if a["action_id"] == action_id_1][0]
 
     # Resolve approval
-    client.post(f"/api/approvals/{appr_id}/resolve", json={"approval_id": appr_id, "approved": True})
+    client.post(
+        f"/api/approvals/{appr_id}/resolve",
+        json={"approval_id": appr_id, "approved": True},
+    )
 
     # Execute 1: succeeds and consumes the approval
     exec1_again = client.post("/api/guard/execute", json=req1)

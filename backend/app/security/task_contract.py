@@ -1,9 +1,10 @@
-import uuid
 import datetime
 import json
 import re
-from typing import Dict, Any
-from app.security.crypto import hmac_sign, compute_fingerprint
+import uuid
+from typing import Any
+
+from app.security.crypto import compute_fingerprint, hmac_sign
 from app.security.schemas import TaskContractCreate
 
 
@@ -14,9 +15,9 @@ class TaskContractCompiler:
     """
 
     @classmethod
-    def compile_from_request(cls, req: TaskContractCreate) -> Dict[str, Any]:
+    def compile_from_request(cls, req: TaskContractCreate) -> dict[str, Any]:
         task_id = f"task_{uuid.uuid4().hex[:12]}"
-        now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+        now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
         expires_at = now + datetime.timedelta(minutes=req.duration_minutes)
 
         prompt_lower = req.original_request.lower()
@@ -29,11 +30,16 @@ class TaskContractCompiler:
         required_approvals = set(req.required_approvals)
 
         # File target extraction from prompt
-        file_matches = re.findall(r'[\w\-_\./]+\.(?:pdf|docx|txt|json|csv|env|log)', prompt_lower)
+        file_matches = re.findall(
+            r"[\w\-_\./]+\.(?:pdf|docx|txt|json|csv|env|log)", prompt_lower
+        )
         for fm in file_matches:
             if not any(fm in p.lower() for p in permitted_paths):
                 # Only add if it doesn't look like a protected credential / honeytoken
-                if not any(k in fm for k in ["api_key", "secret", ".env", "passwd", "credential"]):
+                if not any(
+                    k in fm
+                    for k in ["api_key", "secret", ".env", "passwd", "credential"]
+                ):
                     permitted_paths.append(fm)
 
         # Safety baseline: critical operations strictly require approval or absolute boundary
@@ -51,10 +57,12 @@ class TaskContractCompiler:
             "permitted_tools": list(permitted_tools),
             "permitted_ops": list(permitted_ops),
             "expires_at": expires_at.isoformat(),
-            "nonce": uuid.uuid4().hex[:8]
+            "nonce": uuid.uuid4().hex[:8],
         }
         cap_signature = hmac_sign(json.dumps(cap_payload, sort_keys=True))
-        cap_token = f"LSG-CAP.{compute_fingerprint(cap_payload)[:16]}.{cap_signature[:32]}"
+        cap_token = (
+            f"LSG-CAP.{compute_fingerprint(cap_payload)[:16]}.{cap_signature[:32]}"
+        )
 
         contract_dict = {
             "task_id": task_id,
@@ -65,7 +73,9 @@ class TaskContractCompiler:
             "permitted_operations": list(permitted_ops),
             "permitted_resource_paths": permitted_paths,
             "permitted_destinations": permitted_dests,
-            "sensitivity_limit": req.sensitivity_limit.value if hasattr(req.sensitivity_limit, 'value') else str(req.sensitivity_limit),
+            "sensitivity_limit": req.sensitivity_limit.value
+            if hasattr(req.sensitivity_limit, "value")
+            else str(req.sensitivity_limit),
             "permitted_data_categories": list(req.permitted_data_categories),
             "required_approvals": list(required_approvals),
             "action_budget": req.action_budget,
@@ -75,6 +85,6 @@ class TaskContractCompiler:
             "revoked": False,
             "version": 1,
             "capabilities_json": json.dumps([cap_payload]),
-            "primary_capability_token": cap_token
+            "primary_capability_token": cap_token,
         }
         return contract_dict

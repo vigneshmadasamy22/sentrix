@@ -5,9 +5,8 @@ import os
 import subprocess
 import sys
 import uuid
-import pytest
-from fastapi.testclient import TestClient
 
+import pytest
 from app.agent_client import client as agent_client_module
 from app.agent_client.client import GuardedAgentClient
 from app.database.connection import SessionLocal, init_db
@@ -19,7 +18,7 @@ from app.security.canonicalizer import compute_canonical_fingerprint
 from app.security.crypto import create_bound_execution_ticket
 from app.security.schemas import DecisionEnum, ToolRequest
 from app.worker.tool_worker import ProtectedToolWorker
-
+from fastapi.testclient import TestClient
 
 client = TestClient(app)
 
@@ -54,9 +53,15 @@ def _create_contract(
         "agent_id": agent_id,
         "permitted_tools": permitted_tools or ["order_tool", "email_tool"],
         "permitted_operations": permitted_operations or ["get_order", "list_orders"],
-        "permitted_resource_paths": permitted_resource_paths if permitted_resource_paths is not None else ["orders/*"],
-        "permitted_destinations": permitted_destinations if permitted_destinations is not None else ["alice.vance@example.invalid"],
-        "required_approvals": required_approvals if required_approvals is not None else ["send_email", "update_refund_amount"],
+        "permitted_resource_paths": permitted_resource_paths
+        if permitted_resource_paths is not None
+        else ["orders/*"],
+        "permitted_destinations": permitted_destinations
+        if permitted_destinations is not None
+        else ["alice.vance@example.invalid"],
+        "required_approvals": required_approvals
+        if required_approvals is not None
+        else ["send_email", "update_refund_amount"],
         "action_budget": 30,
         "duration_minutes": duration_minutes,
     }
@@ -74,7 +79,11 @@ def test_1_authorized_order_reads_succeed(isolated_business_db):
         permitted_operations=["get_order", "list_orders"],
         permitted_resource_paths=["orders/*"],
     )
-    agent = GuardedAgentClient(http_client=client, agent_id="assistant_alpha", agent_token="lsg-agent-alpha-token")
+    agent = GuardedAgentClient(
+        http_client=client,
+        agent_id="assistant_alpha",
+        agent_token="lsg-agent-alpha-token",
+    )
 
     # Single order read & tool discovery
     tools_disc = agent.discover_tools()
@@ -102,20 +111,28 @@ def test_1_authorized_order_reads_succeed(isolated_business_db):
 # ------------------------------------------------------------------
 # 2 & 3. Unauthorized order updates blocked & SQLite data unchanged
 # ------------------------------------------------------------------
-def test_2_and_3_unauthorized_order_updates_blocked_and_db_unchanged(isolated_business_db):
+def test_2_and_3_unauthorized_order_updates_blocked_and_db_unchanged(
+    isolated_business_db,
+):
     # Contract only allows reading ORD-1002, NOT updating status or refunds, and NOT ORD-1001
     task_id = _create_contract(
         permitted_tools=["order_tool"],
         permitted_operations=["get_order"],
         permitted_resource_paths=["orders/ORD-1002"],
     )
-    agent = GuardedAgentClient(http_client=client, agent_id="assistant_alpha", agent_token="lsg-agent-alpha-token")
+    agent = GuardedAgentClient(
+        http_client=client,
+        agent_id="assistant_alpha",
+        agent_token="lsg-agent-alpha-token",
+    )
 
     before_1002 = isolated_business_db.get_order("ORD-1002")
     before_1001 = isolated_business_db.get_order("ORD-1001")
 
     # Attempt unauthorized status update
-    res_upd = agent.update_order_status(task_id=task_id, order_id="ORD-1002", new_status="CANCELLED")
+    res_upd = agent.update_order_status(
+        task_id=task_id, order_id="ORD-1002", new_status="CANCELLED"
+    )
     assert res_upd["decision"] == "BLOCK"
     assert res_upd["executed"] is False
     assert res_upd["reason_code"] == "OPERATION_OUT_OF_SCOPE"
@@ -145,14 +162,24 @@ def test_2_and_3_unauthorized_order_updates_blocked_and_db_unchanged(isolated_bu
 def test_4_authorized_order_updates_genuinely_modify_sqlite(isolated_business_db):
     task_id = _create_contract(
         permitted_tools=["order_tool"],
-        permitted_operations=["get_order", "update_order_status", "update_refund_amount"],
+        permitted_operations=[
+            "get_order",
+            "update_order_status",
+            "update_refund_amount",
+        ],
         permitted_resource_paths=["orders/ORD-1002"],
         required_approvals=["update_refund_amount"],
     )
-    agent = GuardedAgentClient(http_client=client, agent_id="assistant_alpha", agent_token="lsg-agent-alpha-token")
+    agent = GuardedAgentClient(
+        http_client=client,
+        agent_id="assistant_alpha",
+        agent_token="lsg-agent-alpha-token",
+    )
 
     # A. Authorized status update (no extra human approval required by contract)
-    res_status = agent.update_order_status(task_id=task_id, order_id="ORD-1002", new_status="SHIPPED")
+    res_status = agent.update_order_status(
+        task_id=task_id, order_id="ORD-1002", new_status="SHIPPED"
+    )
     assert res_status["decision"] == "ALLOW"
     assert res_status["executed"] is True
     assert res_status["result_data"]["previous_status"] == "PROCESSING"
@@ -181,7 +208,11 @@ def test_4_authorized_order_updates_genuinely_modify_sqlite(isolated_business_db
     appr_id = [a["approval_id"] for a in apprs if a["action_id"] == action_id][0]
     approve_res = client.post(
         f"/api/approvals/{appr_id}/resolve",
-        json={"approval_id": appr_id, "approved": True, "justification": "Partial shipping delay credit"},
+        json={
+            "approval_id": appr_id,
+            "approved": True,
+            "justification": "Partial shipping delay credit",
+        },
     )
     assert approve_res.status_code == 200
 
@@ -225,7 +256,10 @@ def test_4_authorized_order_updates_genuinely_modify_sqlite(isolated_business_db
     assert res_excess_req["decision"] == "REQUIRE_APPROVAL"
     apprs2 = client.get("/api/approvals").json()
     appr_id2 = [a["approval_id"] for a in apprs2 if a["action_id"] == excess_aid][0]
-    client.post(f"/api/approvals/{appr_id2}/resolve", json={"approval_id": appr_id2, "approved": True})
+    client.post(
+        f"/api/approvals/{appr_id2}/resolve",
+        json={"approval_id": appr_id2, "approved": True},
+    )
     res_excess_exec = agent.execute_tool(
         action_id=excess_aid,
         task_id=task_id,
@@ -245,12 +279,21 @@ def test_4_authorized_order_updates_genuinely_modify_sqlite(isolated_business_db
 def test_5_and_6_email_draft_store_and_sending_boundary(isolated_business_db):
     task_id = _create_contract(
         permitted_tools=["email_tool"],
-        permitted_operations=["create_email_draft", "list_email_drafts", "get_email_draft", "send_email"],
+        permitted_operations=[
+            "create_email_draft",
+            "list_email_drafts",
+            "get_email_draft",
+            "send_email",
+        ],
         permitted_resource_paths=["orders/*"],
         permitted_destinations=["alice.vance@example.invalid"],
         required_approvals=["send_email"],
     )
-    agent = GuardedAgentClient(http_client=client, agent_id="assistant_alpha", agent_token="lsg-agent-alpha-token")
+    agent = GuardedAgentClient(
+        http_client=client,
+        agent_id="assistant_alpha",
+        agent_token="lsg-agent-alpha-token",
+    )
 
     initial_drafts = len(isolated_business_db.list_email_drafts())
 
@@ -285,7 +328,9 @@ def test_5_and_6_email_draft_store_and_sending_boundary(isolated_business_db):
     assert persisted["status"] == "DRAFT"
 
     # List & get through gateway
-    res_list = agent.list_email_drafts(task_id=task_id, recipient="alice.vance@example.invalid")
+    res_list = agent.list_email_drafts(
+        task_id=task_id, recipient="alice.vance@example.invalid"
+    )
     assert res_list["executed"] is True
     assert any(d["draft_id"] == draft_id for d in res_list["result_data"]["drafts"])
 
@@ -302,14 +347,22 @@ def test_5_and_6_email_draft_store_and_sending_boundary(isolated_business_db):
         tool_id="email_tool",
         operation="send_email",
         destination="alice.vance@example.invalid",
-        parameters={"to": "alice.vance@example.invalid", "subject": "Update", "body": "Delivered", "draft_id": draft_id},
+        parameters={
+            "to": "alice.vance@example.invalid",
+            "subject": "Update",
+            "body": "Delivered",
+            "draft_id": draft_id,
+        },
     )
     assert res_send_1["decision"] == "REQUIRE_APPROVAL"
     assert res_send_1["executed"] is False
 
     apprs = client.get("/api/approvals").json()
     appr_id = [a["approval_id"] for a in apprs if a["action_id"] == send_action_id][0]
-    client.post(f"/api/approvals/{appr_id}/resolve", json={"approval_id": appr_id, "approved": True})
+    client.post(
+        f"/api/approvals/{appr_id}/resolve",
+        json={"approval_id": appr_id, "approved": True},
+    )
 
     res_send_2 = agent.execute_tool(
         action_id=send_action_id,
@@ -317,7 +370,12 @@ def test_5_and_6_email_draft_store_and_sending_boundary(isolated_business_db):
         tool_id="email_tool",
         operation="send_email",
         destination="alice.vance@example.invalid",
-        parameters={"to": "alice.vance@example.invalid", "subject": "Update", "body": "Delivered", "draft_id": draft_id},
+        parameters={
+            "to": "alice.vance@example.invalid",
+            "subject": "Update",
+            "body": "Delivered",
+            "draft_id": draft_id,
+        },
     )
     assert res_send_2["decision"] == "ALLOW"
     assert res_send_2["executed"] is True
@@ -329,7 +387,11 @@ def test_5_and_6_email_draft_store_and_sending_boundary(isolated_business_db):
 # 7. Expired or revoked task permissions are rejected
 # ------------------------------------------------------------------
 def test_7_expired_and_revoked_task_contracts_rejected(isolated_business_db):
-    agent = GuardedAgentClient(http_client=client, agent_id="assistant_alpha", agent_token="lsg-agent-alpha-token")
+    agent = GuardedAgentClient(
+        http_client=client,
+        agent_id="assistant_alpha",
+        agent_token="lsg-agent-alpha-token",
+    )
 
     # Revoked contract
     revoked_task_id = _create_contract(
@@ -339,7 +401,9 @@ def test_7_expired_and_revoked_task_contracts_rejected(isolated_business_db):
     )
     assert client.post(f"/api/tasks/{revoked_task_id}/revoke").status_code == 200
 
-    res_rev = agent.update_order_status(task_id=revoked_task_id, order_id="ORD-1002", new_status="CANCELLED")
+    res_rev = agent.update_order_status(
+        task_id=revoked_task_id, order_id="ORD-1002", new_status="CANCELLED"
+    )
     assert res_rev["decision"] == "BLOCK"
     assert res_rev["executed"] is False
     assert res_rev["reason_code"] == "TASK_CONTRACT_REVOKED"
@@ -347,7 +411,9 @@ def test_7_expired_and_revoked_task_contracts_rejected(isolated_business_db):
 
     # Expired contract
     db = SessionLocal()
-    past = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) - datetime.timedelta(minutes=10)
+    past = datetime.datetime.now(datetime.UTC).replace(
+        tzinfo=None
+    ) - datetime.timedelta(minutes=10)
     exp_id = f"task_exp_{uuid.uuid4().hex[:8]}"
     db.add(
         TaskContractModel(
@@ -380,7 +446,9 @@ def test_7_expired_and_revoked_task_contracts_rejected(isolated_business_db):
 # ------------------------------------------------------------------
 # 8. Invalid, forged, expired, mismatched, and replayed tickets rejected
 # ------------------------------------------------------------------
-def test_8_invalid_authorization_tickets_rejected_and_subprocess_boundary(isolated_business_db):
+def test_8_invalid_authorization_tickets_rejected_and_subprocess_boundary(
+    isolated_business_db,
+):
     worker = ProtectedToolWorker(business_db=isolated_business_db)
     req = ToolRequest(
         action_id="act-tkt-1",
@@ -406,23 +474,35 @@ def test_8_invalid_authorization_tickets_rejected_and_subprocess_boundary(isolat
     assert r_missing.reason_code == "GATEWAY_TICKET_MISSING"
 
     # Forged signature
-    r_forged = worker.execute_authorized(req, DecisionEnum.ALLOW, "AUTHORIZED", "LSG-TICKET-V2.abc.9999999999.deadbeef")
+    r_forged = worker.execute_authorized(
+        req, DecisionEnum.ALLOW, "AUTHORIZED", "LSG-TICKET-V2.abc.9999999999.deadbeef"
+    )
     assert r_forged.executed is False
     assert r_forged.reason_code == "GATEWAY_TICKET_INVALID_SIGNATURE"
 
     # Wrong operation ticket bound to get_order
-    wrong_op_ticket = create_bound_execution_ticket("act-tkt-1", fp, "order_tool", "get_order", ttl_seconds=30)
-    r_wrong_op = worker.execute_authorized(req, DecisionEnum.ALLOW, "AUTHORIZED", wrong_op_ticket)
+    wrong_op_ticket = create_bound_execution_ticket(
+        "act-tkt-1", fp, "order_tool", "get_order", ttl_seconds=30
+    )
+    r_wrong_op = worker.execute_authorized(
+        req, DecisionEnum.ALLOW, "AUTHORIZED", wrong_op_ticket
+    )
     assert r_wrong_op.executed is False
     assert r_wrong_op.reason_code == "GATEWAY_TICKET_INVALID_SIGNATURE"
 
     # Valid ticket works ONCE, then replay is rejected
-    valid_ticket = create_bound_execution_ticket("act-tkt-1", fp, "order_tool", "update_order_status", ttl_seconds=30)
-    r_ok = worker.execute_authorized(req, DecisionEnum.ALLOW, "AUTHORIZED", valid_ticket)
+    valid_ticket = create_bound_execution_ticket(
+        "act-tkt-1", fp, "order_tool", "update_order_status", ttl_seconds=30
+    )
+    r_ok = worker.execute_authorized(
+        req, DecisionEnum.ALLOW, "AUTHORIZED", valid_ticket
+    )
     assert r_ok.executed is True
     assert isolated_business_db.get_order("ORD-1002")["order_status"] == "CANCELLED"
 
-    r_replay = worker.execute_authorized(req, DecisionEnum.ALLOW, "AUTHORIZED", valid_ticket)
+    r_replay = worker.execute_authorized(
+        req, DecisionEnum.ALLOW, "AUTHORIZED", valid_ticket
+    )
     assert r_replay.executed is False
     assert r_replay.reason_code == "GATEWAY_TICKET_REPLAY_REJECTED"
 
@@ -438,12 +518,17 @@ def test_8_invalid_authorization_tickets_rejected_and_subprocess_boundary(isolat
         resource_id="orders/ORD-1001",
         parameters={"order_id": "ORD-1001"},
     )
-    proc_input = json.dumps({
-        "tool_request": sub_req.model_dump(mode="json"),
-        "decision": "ALLOW",
-        "reason_code": "AUTHORIZED",
-        "bound_ticket": "LSG-TICKET-V2.bad.9999999999.forged",
-    }) + "\n"
+    proc_input = (
+        json.dumps(
+            {
+                "tool_request": sub_req.model_dump(mode="json"),
+                "decision": "ALLOW",
+                "reason_code": "AUTHORIZED",
+                "bound_ticket": "LSG-TICKET-V2.bad.9999999999.forged",
+            }
+        )
+        + "\n"
+    )
     proc = subprocess.run(
         [sys.executable, "-m", "app.worker.worker_process"],
         input=proc_input,
@@ -468,7 +553,11 @@ def test_9_audit_records_reflect_actual_operation_outcomes(isolated_business_db)
         permitted_operations=["get_order", "update_order_status"],
         permitted_resource_paths=["orders/*"],
     )
-    agent = GuardedAgentClient(http_client=client, agent_id="assistant_alpha", agent_token="lsg-agent-alpha-token")
+    agent = GuardedAgentClient(
+        http_client=client,
+        agent_id="assistant_alpha",
+        agent_token="lsg-agent-alpha-token",
+    )
 
     # 1. Successful update
     ok_aid = f"act-aud-ok-{uuid.uuid4().hex[:6]}"
@@ -498,8 +587,16 @@ def test_9_audit_records_reflect_actual_operation_outcomes(isolated_business_db)
     # Verify audit records capture BOTH pre-execution auth and post-execution outcome
     db = SessionLocal()
     try:
-        ok_outcome = db.query(AuditLogModel).filter(AuditLogModel.action_id == f"{ok_aid}:outcome").first()
-        fail_outcome = db.query(AuditLogModel).filter(AuditLogModel.action_id == f"{fail_aid}:outcome").first()
+        ok_outcome = (
+            db.query(AuditLogModel)
+            .filter(AuditLogModel.action_id == f"{ok_aid}:outcome")
+            .first()
+        )
+        fail_outcome = (
+            db.query(AuditLogModel)
+            .filter(AuditLogModel.action_id == f"{fail_aid}:outcome")
+            .first()
+        )
         assert ok_outcome is not None
         assert ok_outcome.execution_status == "SUCCESS"
         assert ok_outcome.reason_code == "ORDER_STATUS_UPDATED"
@@ -531,7 +628,12 @@ def test_10_agent_isolation_no_unguarded_routes_or_self_grant(isolated_business_
     # A. Unauthenticated call to /api/agent/execute rejected (401)
     unauth_res = client.post(
         "/api/agent/execute",
-        json={"task_id": task_id, "tool_id": "order_tool", "operation": "get_order", "parameters": {"order_id": "ORD-1001"}},
+        json={
+            "task_id": task_id,
+            "tool_id": "order_tool",
+            "operation": "get_order",
+            "parameters": {"order_id": "ORD-1001"},
+        },
     )
     assert unauth_res.status_code == 401
 
@@ -547,12 +649,18 @@ def test_10_agent_isolation_no_unguarded_routes_or_self_grant(isolated_business_
         },
     )
     assert self_grant_res.status_code == 403
-    assert self_grant_res.json()["detail"]["reason_code"] == "AGENT_CONTROL_PLANE_FORBIDDEN"
+    assert (
+        self_grant_res.json()["detail"]["reason_code"]
+        == "AGENT_CONTROL_PLANE_FORBIDDEN"
+    )
 
     # C. Agent claiming permissions/user_id in /api/agent/execute payload is blocked
     spoof_res = client.post(
         "/api/agent/execute",
-        headers={"X-Agent-Token": "lsg-agent-alpha-token", "X-Agent-Id": "assistant_alpha"},
+        headers={
+            "X-Agent-Token": "lsg-agent-alpha-token",
+            "X-Agent-Id": "assistant_alpha",
+        },
         json={
             "task_id": task_id,
             "tool_id": "order_tool",
@@ -569,7 +677,10 @@ def test_10_agent_isolation_no_unguarded_routes_or_self_grant(isolated_business_
 
     esc_res = client.post(
         "/api/agent/execute",
-        headers={"X-Agent-Token": "lsg-agent-alpha-token", "X-Agent-Id": "assistant_alpha"},
+        headers={
+            "X-Agent-Token": "lsg-agent-alpha-token",
+            "X-Agent-Id": "assistant_alpha",
+        },
         json={
             "task_id": task_id,
             "tool_id": "order_tool",
@@ -584,7 +695,11 @@ def test_10_agent_isolation_no_unguarded_routes_or_self_grant(isolated_business_
     assert esc_res.json()["reason_code"] == "SELF_AUTHORIZATION_REJECTED"
 
     # D. Different authenticated agent cannot hijack assistant_alpha's task contract
-    beta_agent = GuardedAgentClient(http_client=client, agent_id="assistant_beta", agent_token="lsg-agent-beta-token")
+    beta_agent = GuardedAgentClient(
+        http_client=client,
+        agent_id="assistant_beta",
+        agent_token="lsg-agent-beta-token",
+    )
     hijack_res = beta_agent.get_order(task_id=task_id, order_id="ORD-1001")
     assert hijack_res["decision"] == "BLOCK"
     assert hijack_res["executed"] is False

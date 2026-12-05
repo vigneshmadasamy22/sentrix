@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ShieldAlert, Search, ShieldCheck, CheckCircle2, XCircle, RefreshCw } from 'lucide-react';
 import { api } from '../services/api';
-import { SecurityActivityRecord } from '../types';
+import { AuditVerifyResult, SecurityActivityRecord } from '../types';
 
 export const SecurityActivityView: React.FC = () => {
   const [records, setRecords] = useState<SecurityActivityRecord[]>([]);
@@ -9,7 +9,7 @@ export const SecurityActivityView: React.FC = () => {
   const [search, setSearch] = useState('');
   const [decisionFilter, setDecisionFilter] = useState('');
   const [loading, setLoading] = useState(true);
-  const [auditResult, setAuditResult] = useState<any>(null);
+  const [auditResult, setAuditResult] = useState<AuditVerifyResult | null>(null);
 
   const loadActivity = useCallback(async () => {
     setLoading(true);
@@ -23,8 +23,22 @@ export const SecurityActivityView: React.FC = () => {
   }, [decisionFilter]);
 
   useEffect(() => {
-    loadActivity();
-  }, [loadActivity]);
+    let active = true;
+    const fetchActivity = async () => {
+      try {
+        const data = await api.getActivity(undefined, decisionFilter || undefined);
+        if (!active) return;
+        setRecords(data);
+        setSelected((curr) => curr || (data[0] ?? null));
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    void fetchActivity();
+    return () => {
+      active = false;
+    };
+  }, [decisionFilter]);
 
   const handleVerifyAudit = async () => {
     const res = await api.verifyAuditChain();

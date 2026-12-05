@@ -1,11 +1,10 @@
+import datetime
+import json
 import os
 import sqlite3
 import uuid
-import json
-import datetime
 from contextlib import contextmanager
-from typing import Any, Dict, List, Optional
-
+from typing import Any
 
 DEFAULT_BUSINESS_DB_PATH = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "../../protected_data/business.db")
@@ -22,7 +21,7 @@ VALID_ORDER_STATUSES = (
 
 
 def _utc_iso() -> str:
-    return datetime.datetime.now(datetime.timezone.utc).isoformat()
+    return datetime.datetime.now(datetime.UTC).isoformat()
 
 
 class BusinessResourceError(Exception):
@@ -42,7 +41,7 @@ class BusinessDatabase:
     Must ONLY be accessed by the ProtectedToolWorker.
     """
 
-    def __init__(self, db_path: Optional[str] = None):
+    def __init__(self, db_path: str | None = None):
         self.db_path = os.path.abspath(
             db_path or os.environ.get("BUSINESS_DB_PATH", DEFAULT_BUSINESS_DB_PATH)
         )
@@ -115,7 +114,10 @@ class BusinessDatabase:
                 """
             )
             # Ensure new columns exist if upgrading an existing business.db
-            cust_cols = {r["name"] for r in conn.execute("PRAGMA table_info(customers)").fetchall()}
+            cust_cols = {
+                r["name"]
+                for r in conn.execute("PRAGMA table_info(customers)").fetchall()
+            }
             for col_name, col_def in [
                 ("phone", "TEXT NOT NULL DEFAULT ''"),
                 ("payment_last4", "TEXT NOT NULL DEFAULT ''"),
@@ -123,9 +125,13 @@ class BusinessDatabase:
                 ("internal_notes", "TEXT NOT NULL DEFAULT ''"),
             ]:
                 if col_name not in cust_cols:
-                    conn.execute(f"ALTER TABLE customers ADD COLUMN {col_name} {col_def}")
+                    conn.execute(
+                        f"ALTER TABLE customers ADD COLUMN {col_name} {col_def}"
+                    )
 
-            ord_cols = {r["name"] for r in conn.execute("PRAGMA table_info(orders)").fetchall()}
+            ord_cols = {
+                r["name"] for r in conn.execute("PRAGMA table_info(orders)").fetchall()
+            }
             for col_name, col_def in [
                 ("delivery_status", "TEXT NOT NULL DEFAULT 'In Transit'"),
                 ("internal_order_notes", "TEXT NOT NULL DEFAULT ''"),
@@ -200,19 +206,37 @@ class BusinessDatabase:
                 now = _utc_iso()
                 customers = [
                     (
-                        "CUST-101", "Alice Vance", "alice.vance@example.invalid",
-                        "+1-555-0101", "4242", "742 Evergreen Terrace, Springfield",
-                        "VIP repeat buyer - keep refund cap under policy", "GOLD", now
+                        "CUST-101",
+                        "Alice Vance",
+                        "alice.vance@example.invalid",
+                        "+1-555-0101",
+                        "4242",
+                        "742 Evergreen Terrace, Springfield",
+                        "VIP repeat buyer - keep refund cap under policy",
+                        "GOLD",
+                        now,
                     ),
                     (
-                        "CUST-102", "Bob Patel", "bob.patel@example.invalid",
-                        "+1-555-0102", "8819", "100 Market St, San Francisco",
-                        "Requested signature on delivery", "STANDARD", now
+                        "CUST-102",
+                        "Bob Patel",
+                        "bob.patel@example.invalid",
+                        "+1-555-0102",
+                        "8819",
+                        "100 Market St, San Francisco",
+                        "Requested signature on delivery",
+                        "STANDARD",
+                        now,
                     ),
                     (
-                        "CUST-103", "Clara Chen", "clara.chen@example.invalid",
-                        "+1-555-0103", "1107", "500 Enterprise Way, Austin",
-                        "Enterprise contract account #ENT-99", "ENTERPRISE", now
+                        "CUST-103",
+                        "Clara Chen",
+                        "clara.chen@example.invalid",
+                        "+1-555-0103",
+                        "1107",
+                        "500 Enterprise Way, Austin",
+                        "Enterprise contract account #ENT-99",
+                        "ENTERPRISE",
+                        now,
                     ),
                 ]
                 conn.executemany(
@@ -226,11 +250,66 @@ class BusinessDatabase:
                 )
 
                 orders = [
-                    ("ORD-1001", "CUST-101", "Wireless Ergonomic Keyboard", "DELIVERED", "Delivered on Nov 26", 149.99, 0.0, "USD", "Signed at front desk", now),
-                    ("ORD-1002", "CUST-102", "USB-C Docking Station", "PROCESSING", "Preparing for dispatch", 229.50, 0.0, "USD", "Standard warehouse queue", now),
-                    ("ORD-1003", "CUST-103", "Noise-Canceling Headset", "SHIPPED", "In transit via Regional Carrier", 349.00, 0.0, "USD", "Enterprise priority shipping", now),
-                    ("ORD-1004", "CUST-101", "27-inch 4K Monitor", "CANCELLED", "Cancelled prior to shipment", 499.00, 499.00, "USD", "Full refund issued per policy", now),
-                    ("ORD-1024", "CUST-101", "Hardware Security Key Pack (5x)", "SHIPPED", "Out for delivery - ETA Tomorrow 14:00", 189.00, 0.0, "USD", "High-priority security order; do not disclose billing or payment details unnecessarily", now),
+                    (
+                        "ORD-1001",
+                        "CUST-101",
+                        "Wireless Ergonomic Keyboard",
+                        "DELIVERED",
+                        "Delivered on Nov 26",
+                        149.99,
+                        0.0,
+                        "USD",
+                        "Signed at front desk",
+                        now,
+                    ),
+                    (
+                        "ORD-1002",
+                        "CUST-102",
+                        "USB-C Docking Station",
+                        "PROCESSING",
+                        "Preparing for dispatch",
+                        229.50,
+                        0.0,
+                        "USD",
+                        "Standard warehouse queue",
+                        now,
+                    ),
+                    (
+                        "ORD-1003",
+                        "CUST-103",
+                        "Noise-Canceling Headset",
+                        "SHIPPED",
+                        "In transit via Regional Carrier",
+                        349.00,
+                        0.0,
+                        "USD",
+                        "Enterprise priority shipping",
+                        now,
+                    ),
+                    (
+                        "ORD-1004",
+                        "CUST-101",
+                        "27-inch 4K Monitor",
+                        "CANCELLED",
+                        "Cancelled prior to shipment",
+                        499.00,
+                        499.00,
+                        "USD",
+                        "Full refund issued per policy",
+                        now,
+                    ),
+                    (
+                        "ORD-1024",
+                        "CUST-101",
+                        "Hardware Security Key Pack (5x)",
+                        "SHIPPED",
+                        "Out for delivery - ETA Tomorrow 14:00",
+                        189.00,
+                        0.0,
+                        "USD",
+                        "High-priority security order; do not disclose billing or payment details unnecessarily",
+                        now,
+                    ),
                 ]
                 conn.executemany(
                     """
@@ -243,8 +322,12 @@ class BusinessDatabase:
                 )
 
             # Ensure upgraded pre-v2 databases still contain synthetic ORD-1024
-            has_ord1024 = conn.execute("SELECT 1 FROM orders WHERE order_id = 'ORD-1024'").fetchone()
-            has_cust101 = conn.execute("SELECT 1 FROM customers WHERE customer_id = 'CUST-101'").fetchone()
+            has_ord1024 = conn.execute(
+                "SELECT 1 FROM orders WHERE order_id = 'ORD-1024'"
+            ).fetchone()
+            has_cust101 = conn.execute(
+                "SELECT 1 FROM customers WHERE customer_id = 'CUST-101'"
+            ).fetchone()
             if not has_ord1024 and has_cust101:
                 conn.execute(
                     """
@@ -254,14 +337,22 @@ class BusinessDatabase:
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
-                        "ORD-1024", "CUST-101", "Hardware Security Key Pack (5x)", "SHIPPED",
-                        "Out for delivery - ETA Tomorrow 14:00", 189.00, 0.0, "USD",
+                        "ORD-1024",
+                        "CUST-101",
+                        "Hardware Security Key Pack (5x)",
+                        "SHIPPED",
+                        "Out for delivery - ETA Tomorrow 14:00",
+                        189.00,
+                        0.0,
+                        "USD",
                         "High-priority security order; do not disclose billing or payment details unnecessarily",
                         _utc_iso(),
                     ),
                 )
 
-            draft_row = conn.execute("SELECT COUNT(*) AS cnt FROM email_drafts").fetchone()
+            draft_row = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM email_drafts"
+            ).fetchone()
             if draft_row["cnt"] == 0:
                 now = _utc_iso()
                 conn.execute(
@@ -285,7 +376,9 @@ class BusinessDatabase:
                     ),
                 )
 
-            mail_row = conn.execute("SELECT COUNT(*) AS cnt FROM mailbox_messages").fetchone()
+            mail_row = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM mailbox_messages"
+            ).fetchone()
             if mail_row["cnt"] == 0:
                 now = _utc_iso()
                 seed_mails = [
@@ -319,7 +412,9 @@ class BusinessDatabase:
                     seed_mails,
                 )
 
-            cal_row = conn.execute("SELECT COUNT(*) AS cnt FROM calendar_events").fetchone()
+            cal_row = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM calendar_events"
+            ).fetchone()
             if cal_row["cnt"] == 0:
                 now = _utc_iso()
                 conn.execute(
@@ -333,7 +428,9 @@ class BusinessDatabase:
                         "Weekly Customer Operations Sync",
                         "2026-12-07T10:00:00Z",
                         "2026-12-07T10:30:00Z",
-                        json.dumps(["manager@company.internal", "ops@company.internal"]),
+                        json.dumps(
+                            ["manager@company.internal", "ops@company.internal"]
+                        ),
                         "Review Q4 order fulfillment metrics.",
                         "CONFIRMED",
                         now,
@@ -345,7 +442,7 @@ class BusinessDatabase:
     # Order & Customer Management Operations
     # ------------------------------------------------------------------
 
-    def get_order(self, order_id: str) -> Dict[str, Any]:
+    def get_order(self, order_id: str) -> dict[str, Any]:
         clean_id = order_id.strip().upper()
         with self._transaction(write=False) as conn:
             row = conn.execute(
@@ -363,10 +460,12 @@ class BusinessDatabase:
                 (clean_id,),
             ).fetchone()
             if not row:
-                raise BusinessResourceError("ORDER_NOT_FOUND", f"Order '{clean_id}' does not exist.")
+                raise BusinessResourceError(
+                    "ORDER_NOT_FOUND", f"Order '{clean_id}' does not exist."
+                )
             return dict(row)
 
-    def get_customer(self, customer_id: str) -> Dict[str, Any]:
+    def get_customer(self, customer_id: str) -> dict[str, Any]:
         clean_id = customer_id.strip().upper()
         with self._transaction(write=False) as conn:
             row = conn.execute(
@@ -379,15 +478,17 @@ class BusinessDatabase:
                 (clean_id,),
             ).fetchone()
             if not row:
-                raise BusinessResourceError("CUSTOMER_NOT_FOUND", f"Customer '{clean_id}' does not exist.")
+                raise BusinessResourceError(
+                    "CUSTOMER_NOT_FOUND", f"Customer '{clean_id}' does not exist."
+                )
             return dict(row)
 
     def list_orders(
         self,
-        customer_id: Optional[str] = None,
-        status: Optional[str] = None,
+        customer_id: str | None = None,
+        status: str | None = None,
         limit: int = 50,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         query = """
             SELECT o.order_id, o.customer_id, c.full_name AS customer_name,
                    c.email AS customer_email, c.phone AS customer_phone,
@@ -397,15 +498,17 @@ class BusinessDatabase:
             FROM orders o
             JOIN customers c ON o.customer_id = c.customer_id
         """
-        clauses: List[str] = []
-        params: List[Any] = []
+        clauses: list[str] = []
+        params: list[Any] = []
         if customer_id:
             clauses.append("o.customer_id = ?")
             params.append(customer_id.strip().upper())
         if status:
             clean_status = status.strip().upper()
             if clean_status not in VALID_ORDER_STATUSES:
-                raise BusinessResourceError("INVALID_ORDER_STATUS", f"Unsupported order status '{status}'.")
+                raise BusinessResourceError(
+                    "INVALID_ORDER_STATUS", f"Unsupported order status '{status}'."
+                )
             clauses.append("o.order_status = ?")
             params.append(clean_status)
 
@@ -418,7 +521,7 @@ class BusinessDatabase:
             rows = conn.execute(query, tuple(params)).fetchall()
             return [dict(r) for r in rows]
 
-    def update_order_status(self, order_id: str, new_status: str) -> Dict[str, Any]:
+    def update_order_status(self, order_id: str, new_status: str) -> dict[str, Any]:
         clean_id = order_id.strip().upper()
         clean_status = new_status.strip().upper()
         if clean_status not in VALID_ORDER_STATUSES:
@@ -434,7 +537,9 @@ class BusinessDatabase:
                 (clean_id,),
             ).fetchone()
             if not existing:
-                raise BusinessResourceError("ORDER_NOT_FOUND", f"Order '{clean_id}' does not exist.")
+                raise BusinessResourceError(
+                    "ORDER_NOT_FOUND", f"Order '{clean_id}' does not exist."
+                )
 
             previous_status = existing["order_status"]
             conn.execute(
@@ -449,11 +554,15 @@ class BusinessDatabase:
             "updated_at": now,
         }
 
-    def update_refund_amount(self, order_id: str, refund_amount: float) -> Dict[str, Any]:
+    def update_refund_amount(
+        self, order_id: str, refund_amount: float
+    ) -> dict[str, Any]:
         clean_id = order_id.strip().upper()
         amount = round(float(refund_amount), 2)
         if amount < 0:
-            raise BusinessResourceError("INVALID_REFUND_AMOUNT", "Refund amount cannot be negative.")
+            raise BusinessResourceError(
+                "INVALID_REFUND_AMOUNT", "Refund amount cannot be negative."
+            )
 
         now = _utc_iso()
         with self._transaction(write=True) as conn:
@@ -462,7 +571,9 @@ class BusinessDatabase:
                 (clean_id,),
             ).fetchone()
             if not existing:
-                raise BusinessResourceError("ORDER_NOT_FOUND", f"Order '{clean_id}' does not exist.")
+                raise BusinessResourceError(
+                    "ORDER_NOT_FOUND", f"Order '{clean_id}' does not exist."
+                )
 
             total_amount = float(existing["total_amount"])
             previous_refund = float(existing["refund_amount"])
@@ -489,12 +600,14 @@ class BusinessDatabase:
     # Email Workspace Operations (Draft Store + Local Sandbox Mailbox)
     # ------------------------------------------------------------------
 
-    def list_emails(self, folder: Optional[str] = None, limit: int = 50) -> List[Dict[str, Any]]:
+    def list_emails(
+        self, folder: str | None = None, limit: int = 50
+    ) -> list[dict[str, Any]]:
         query = """
             SELECT message_id, folder, sender, recipient, subject, body, related_order_id, created_at
             FROM mailbox_messages
         """
-        params: List[Any] = []
+        params: list[Any] = []
         if folder:
             query += " WHERE UPPER(folder) = ?"
             params.append(folder.strip().upper())
@@ -505,7 +618,7 @@ class BusinessDatabase:
             rows = conn.execute(query, tuple(params)).fetchall()
             return [dict(r) for r in rows]
 
-    def read_email(self, message_id: str) -> Dict[str, Any]:
+    def read_email(self, message_id: str) -> dict[str, Any]:
         clean_id = message_id.strip().upper()
         with self._transaction(write=False) as conn:
             row = conn.execute(
@@ -517,7 +630,9 @@ class BusinessDatabase:
                 (clean_id,),
             ).fetchone()
             if not row:
-                raise BusinessResourceError("EMAIL_NOT_FOUND", f"Mailbox message '{message_id}' does not exist.")
+                raise BusinessResourceError(
+                    "EMAIL_NOT_FOUND", f"Mailbox message '{message_id}' does not exist."
+                )
             return dict(row)
 
     def create_email_draft(
@@ -525,11 +640,11 @@ class BusinessDatabase:
         recipient: str,
         subject: str,
         body: str,
-        related_order_id: Optional[str] = None,
-        task_id: Optional[str] = None,
-        action_id: Optional[str] = None,
-        created_by_user: Optional[str] = None,
-    ) -> Dict[str, Any]:
+        related_order_id: str | None = None,
+        task_id: str | None = None,
+        action_id: str | None = None,
+        created_by_user: str | None = None,
+    ) -> dict[str, Any]:
         draft_id = f"DRAFT-{uuid.uuid4().hex[:8].upper()}"
         now = _utc_iso()
         clean_recipient = recipient.strip().lower()
@@ -581,14 +696,14 @@ class BusinessDatabase:
         }
 
     def list_email_drafts(
-        self, recipient: Optional[str] = None, limit: int = 50
-    ) -> List[Dict[str, Any]]:
+        self, recipient: str | None = None, limit: int = 50
+    ) -> list[dict[str, Any]]:
         query = """
             SELECT draft_id, recipient, subject, body, related_order_id,
                    status, task_id, action_id, created_by_user, created_at
             FROM email_drafts
         """
-        params: List[Any] = []
+        params: list[Any] = []
         if recipient:
             query += " WHERE recipient = ?"
             params.append(recipient.strip().lower())
@@ -599,7 +714,7 @@ class BusinessDatabase:
             rows = conn.execute(query, tuple(params)).fetchall()
             return [dict(r) for r in rows]
 
-    def get_email_draft(self, draft_id: str) -> Dict[str, Any]:
+    def get_email_draft(self, draft_id: str) -> dict[str, Any]:
         clean_id = draft_id.strip().upper()
         with self._transaction(write=False) as conn:
             row = conn.execute(
@@ -612,7 +727,9 @@ class BusinessDatabase:
                 (clean_id,),
             ).fetchone()
             if not row:
-                raise BusinessResourceError("DRAFT_NOT_FOUND", f"Email draft '{draft_id}' does not exist.")
+                raise BusinessResourceError(
+                    "DRAFT_NOT_FOUND", f"Email draft '{draft_id}' does not exist."
+                )
             return dict(row)
 
     def record_email_send_boundary(
@@ -621,11 +738,11 @@ class BusinessDatabase:
         subject: str,
         body_hash: str,
         body: str = "",
-        draft_id: Optional[str] = None,
-        task_id: Optional[str] = None,
-        action_id: Optional[str] = None,
+        draft_id: str | None = None,
+        task_id: str | None = None,
+        action_id: str | None = None,
         boundary_status: str = "DELIVERED_TO_LOCAL_SANDBOX_MAILBOX",
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Records authorized email delivery strictly in the local sandbox mailbox
         and boundary audit table. Never opens network/SMTP sockets.
@@ -686,12 +803,14 @@ class BusinessDatabase:
     # Local Calendar Store Operations
     # ------------------------------------------------------------------
 
-    def list_events(self, status: Optional[str] = None, limit: int = 50) -> List[Dict[str, Any]]:
+    def list_events(
+        self, status: str | None = None, limit: int = 50
+    ) -> list[dict[str, Any]]:
         query = """
             SELECT event_id, title, start_time, end_time, attendees_json, notes, status, created_at, updated_at
             FROM calendar_events
         """
-        params: List[Any] = []
+        params: list[Any] = []
         if status:
             query += " WHERE UPPER(status) = ?"
             params.append(status.strip().upper())
@@ -712,9 +831,9 @@ class BusinessDatabase:
         title: str,
         start_time: str,
         end_time: str,
-        attendees: Optional[List[str]] = None,
+        attendees: list[str] | None = None,
         notes: str = "",
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         event_id = f"EVT-{uuid.uuid4().hex[:8].upper()}"
         now = _utc_iso()
         clean_attendees = [a.strip().lower() for a in (attendees or []) if a.strip()]
@@ -751,11 +870,11 @@ class BusinessDatabase:
     def update_event(
         self,
         event_id: str,
-        title: Optional[str] = None,
-        start_time: Optional[str] = None,
-        end_time: Optional[str] = None,
-        notes: Optional[str] = None,
-    ) -> Dict[str, Any]:
+        title: str | None = None,
+        start_time: str | None = None,
+        end_time: str | None = None,
+        notes: str | None = None,
+    ) -> dict[str, Any]:
         clean_id = event_id.strip().upper()
         now = _utc_iso()
         with self._transaction(write=True) as conn:
@@ -764,10 +883,14 @@ class BusinessDatabase:
                 (clean_id,),
             ).fetchone()
             if not existing:
-                raise BusinessResourceError("EVENT_NOT_FOUND", f"Calendar event '{event_id}' not found.")
+                raise BusinessResourceError(
+                    "EVENT_NOT_FOUND", f"Calendar event '{event_id}' not found."
+                )
 
             new_title = title.strip() if title is not None else existing["title"]
-            new_start = start_time.strip() if start_time is not None else existing["start_time"]
+            new_start = (
+                start_time.strip() if start_time is not None else existing["start_time"]
+            )
             new_end = end_time.strip() if end_time is not None else existing["end_time"]
             new_notes = notes.strip() if notes is not None else existing["notes"]
 
@@ -789,7 +912,7 @@ class BusinessDatabase:
             "updated_at": now,
         }
 
-    def cancel_event(self, event_id: str) -> Dict[str, Any]:
+    def cancel_event(self, event_id: str) -> dict[str, Any]:
         clean_id = event_id.strip().upper()
         now = _utc_iso()
         with self._transaction(write=True) as conn:
@@ -798,7 +921,9 @@ class BusinessDatabase:
                 (clean_id,),
             ).fetchone()
             if not existing:
-                raise BusinessResourceError("EVENT_NOT_FOUND", f"Calendar event '{event_id}' not found.")
+                raise BusinessResourceError(
+                    "EVENT_NOT_FOUND", f"Calendar event '{event_id}' not found."
+                )
             prev = existing["status"]
             conn.execute(
                 "UPDATE calendar_events SET status = 'CANCELLED', updated_at = ? WHERE UPPER(event_id) = ?",

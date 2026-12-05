@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ClipboardCheck, Plus, Lock, Trash2, ChevronDown, ChevronUp } from 'lucide-react';
 import { api } from '../services/api';
-import { PersistentRestriction, TaskContract } from '../types';
+import { getErrorMessage, PersistentRestriction, TaskContract } from '../types';
 
 export const MyTasksView: React.FC = () => {
   const [tasks, setTasks] = useState<TaskContract[]>([]);
@@ -25,14 +25,28 @@ export const MyTasksView: React.FC = () => {
       const list = await api.getTasks();
       setTasks(list);
       setSelectedTaskId((curr) => curr || (list[0]?.task_id ?? ''));
-    } catch (e: any) {
-      setErrorMsg(e.message);
+    } catch (e: unknown) {
+      setErrorMsg(getErrorMessage(e, 'Failed to load task contracts'));
     }
   }, []);
 
   useEffect(() => {
-    loadTasks();
-  }, [loadTasks]);
+    let active = true;
+    const fetchInitial = async () => {
+      try {
+        const list = await api.getTasks();
+        if (!active) return;
+        setTasks(list);
+        setSelectedTaskId((curr) => curr || (list[0]?.task_id ?? ''));
+      } catch (e: unknown) {
+        if (active) setErrorMsg(getErrorMessage(e, 'Failed to load task contracts'));
+      }
+    };
+    void fetchInitial();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (selectedTaskId) {
@@ -65,8 +79,8 @@ export const MyTasksView: React.FC = () => {
       await loadTasks();
       setSelectedTaskId(created.task_id);
       setShowCreateForm(false);
-    } catch (err: any) {
-      setErrorMsg(err.message);
+    } catch (err: unknown) {
+      setErrorMsg(getErrorMessage(err, 'Failed to create task contract'));
     } finally {
       setCreating(false);
     }
@@ -76,8 +90,8 @@ export const MyTasksView: React.FC = () => {
     try {
       await api.revokeTask(taskId);
       await loadTasks();
-    } catch (err: any) {
-      setErrorMsg(err.message);
+    } catch (err: unknown) {
+      setErrorMsg(getErrorMessage(err, 'Failed to revoke task contract'));
     }
   };
 
@@ -87,8 +101,8 @@ export const MyTasksView: React.FC = () => {
       await api.revokeRestriction(selectedTaskId, restrictionId);
       const refreshed = await api.getTaskRestrictions(selectedTaskId);
       setRestrictions(refreshed);
-    } catch (err: any) {
-      setErrorMsg(err.message);
+    } catch (err: unknown) {
+      setErrorMsg(getErrorMessage(err, 'Failed to revoke restriction'));
     }
   };
 

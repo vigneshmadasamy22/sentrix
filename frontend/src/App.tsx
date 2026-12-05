@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { Header } from './components/Header';
 import { AIWorkspace } from './workspace/AIWorkspace';
@@ -48,11 +48,30 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    let active = true;
     fetch('/api/auth/operator-session', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
-    refreshStatus();
-    const timer = setInterval(refreshStatus, 10000);
-    return () => clearInterval(timer);
-  }, [refreshStatus]);
+    const runRefresh = async () => {
+      try {
+        const [health, apprs] = await Promise.all([
+          api.getHealth(),
+          api.getApprovals(),
+        ]);
+        if (!active) return;
+        setGatewayHealthy(health.status === 'healthy');
+        setPendingApprovals(apprs.filter((a) => a.status === 'PENDING').length);
+      } catch {
+        if (active) setGatewayHealthy(false);
+      }
+    };
+    void runRefresh();
+    const timer = setInterval(() => {
+      void runRefresh();
+    }, 10000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, []);
 
   const handleToggleVoiceMute = useCallback(() => setVoiceMuted((v) => !v), []);
   const handleOpenNotifications = useCallback(() => setActiveTab('activity'), []);

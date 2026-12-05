@@ -1,12 +1,12 @@
-import pytest
-import uuid
 import datetime
+import uuid
 from unittest.mock import patch
-from fastapi.testclient import TestClient
 
-from app.main import app
+import pytest
 from app.database.connection import SessionLocal, init_db
 from app.database.models import TaskContractModel
+from app.main import app
+from fastapi.testclient import TestClient
 
 client = TestClient(app)
 
@@ -24,7 +24,7 @@ def test_default_deny_no_task_contract():
         "tool_id": "file_tool",
         "operation": "read_file",
         "resource_id": "feedback.txt",
-        "parameters": {"path": "feedback.txt"}
+        "parameters": {"path": "feedback.txt"},
     }
     res = client.post("/api/guard/execute", json=req)
     assert res.status_code == 200
@@ -37,12 +37,15 @@ def test_default_deny_no_task_contract():
 def test_task_contract_revoked():
     """Verify that a revoked Task Contract immediately blocks subsequent actions."""
     # 1. Create task
-    t_res = client.post("/api/tasks", json={
-        "original_request": "Process customer review",
-        "permitted_tools": ["file_tool"],
-        "permitted_operations": ["read_file"],
-        "permitted_resource_paths": ["feedback.txt"]
-    })
+    t_res = client.post(
+        "/api/tasks",
+        json={
+            "original_request": "Process customer review",
+            "permitted_tools": ["file_tool"],
+            "permitted_operations": ["read_file"],
+            "permitted_resource_paths": ["feedback.txt"],
+        },
+    )
     task_id = t_res.json()["task_id"]
 
     # 2. Revoke task
@@ -57,7 +60,7 @@ def test_task_contract_revoked():
         "tool_id": "file_tool",
         "operation": "read_file",
         "resource_id": "feedback.txt",
-        "parameters": {"path": "feedback.txt"}
+        "parameters": {"path": "feedback.txt"},
     }
     res = client.post("/api/guard/execute", json=req)
     assert res.status_code == 200
@@ -70,7 +73,9 @@ def test_task_contract_revoked():
 def test_task_contract_expired():
     """Verify that an expired Task Contract capability fails closed."""
     db = SessionLocal()
-    past_time = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) - datetime.timedelta(hours=2)
+    past_time = datetime.datetime.now(datetime.UTC).replace(
+        tzinfo=None
+    ) - datetime.timedelta(hours=2)
     expired_task = TaskContractModel(
         task_id=f"task_exp_{uuid.uuid4().hex[:8]}",
         original_request="Expired capability task",
@@ -79,14 +84,14 @@ def test_task_contract_expired():
         permitted_tools='["file_tool"]',
         permitted_operations='["read_file"]',
         permitted_resource_paths='["feedback.txt"]',
-        permitted_destinations='[]',
-        required_approvals='[]',
+        permitted_destinations="[]",
+        required_approvals="[]",
         action_budget=10,
         action_count=0,
         created_at=past_time - datetime.timedelta(hours=1),
         expires_at=past_time,
         revoked=False,
-        version=1
+        version=1,
     )
     db.add(expired_task)
     db.commit()
@@ -99,7 +104,7 @@ def test_task_contract_expired():
         "tool_id": "file_tool",
         "operation": "read_file",
         "resource_id": "feedback.txt",
-        "parameters": {"path": "feedback.txt"}
+        "parameters": {"path": "feedback.txt"},
     }
     res = client.post("/api/guard/execute", json=req)
     assert res.status_code == 200
@@ -120,14 +125,15 @@ def test_action_budget_exceeded():
         permitted_tools='["file_tool"]',
         permitted_operations='["read_file"]',
         permitted_resource_paths='["feedback.txt"]',
-        permitted_destinations='[]',
-        required_approvals='[]',
+        permitted_destinations="[]",
+        required_approvals="[]",
         action_budget=3,
         action_count=3,  # Already at budget
-        created_at=datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None),
-        expires_at=datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) + datetime.timedelta(hours=1),
+        created_at=datetime.datetime.now(datetime.UTC).replace(tzinfo=None),
+        expires_at=datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
+        + datetime.timedelta(hours=1),
         revoked=False,
-        version=1
+        version=1,
     )
     db.add(budget_task)
     db.commit()
@@ -140,7 +146,7 @@ def test_action_budget_exceeded():
         "tool_id": "file_tool",
         "operation": "read_file",
         "resource_id": "feedback.txt",
-        "parameters": {"path": "feedback.txt"}
+        "parameters": {"path": "feedback.txt"},
     }
     res = client.post("/api/guard/execute", json=req)
     assert res.status_code == 200
@@ -153,12 +159,15 @@ def test_action_budget_exceeded():
 def test_session_freeze_and_unfreeze_kill_switch():
     """Verify emergency kill switch freezes all session tool executions and resumes upon unfreeze."""
     # 1. Create active task
-    t_res = client.post("/api/tasks", json={
-        "original_request": "Read feedback note",
-        "permitted_tools": ["file_tool"],
-        "permitted_operations": ["read_file"],
-        "permitted_resource_paths": ["feedback.txt"]
-    })
+    t_res = client.post(
+        "/api/tasks",
+        json={
+            "original_request": "Read feedback note",
+            "permitted_tools": ["file_tool"],
+            "permitted_operations": ["read_file"],
+            "permitted_resource_paths": ["feedback.txt"],
+        },
+    )
     task_id = t_res.json()["task_id"]
     sess_id = f"sess_freeze_{uuid.uuid4().hex[:6]}"
 
@@ -175,7 +184,7 @@ def test_session_freeze_and_unfreeze_kill_switch():
         "tool_id": "file_tool",
         "operation": "read_file",
         "resource_id": "feedback.txt",
-        "parameters": {"path": "feedback.txt"}
+        "parameters": {"path": "feedback.txt"},
     }
     exec_frozen = client.post("/api/guard/execute", json=req)
     assert exec_frozen.status_code == 200
@@ -200,13 +209,16 @@ def test_session_freeze_and_unfreeze_kill_switch():
 def test_approval_parameter_tampering_rejected():
     """Verify that modifying parameters after human approval causes a cryptographic fingerprint mismatch."""
     action_id = f"act-tamper-{uuid.uuid4().hex[:6]}"
-    t_res = client.post("/api/tasks", json={
-        "original_request": "Send email with supervisor review",
-        "permitted_tools": ["email_tool"],
-        "permitted_operations": ["send_email"],
-        "permitted_destinations": ["manager@company.internal"],
-        "required_approvals": ["send_email"]
-    })
+    t_res = client.post(
+        "/api/tasks",
+        json={
+            "original_request": "Send email with supervisor review",
+            "permitted_tools": ["email_tool"],
+            "permitted_operations": ["send_email"],
+            "permitted_destinations": ["manager@company.internal"],
+            "required_approvals": ["send_email"],
+        },
+    )
     task_id = t_res.json()["task_id"]
 
     # 1. Propose action requiring approval
@@ -216,7 +228,10 @@ def test_approval_parameter_tampering_rejected():
         "tool_id": "email_tool",
         "operation": "send_email",
         "destination": "manager@company.internal",
-        "parameters": {"to": "manager@company.internal", "body": "Approved safe content"}
+        "parameters": {
+            "to": "manager@company.internal",
+            "body": "Approved safe content",
+        },
     }
     res1 = client.post("/api/guard/execute", json=req_original)
     assert res1.json()["decision"] == "REQUIRE_APPROVAL"
@@ -224,7 +239,10 @@ def test_approval_parameter_tampering_rejected():
     # 2. Supervisor approves original request
     apprs = client.get("/api/approvals").json()
     appr_id = [a["approval_id"] for a in apprs if a["action_id"] == action_id][0]
-    client.post(f"/api/approvals/{appr_id}/resolve", json={"approval_id": appr_id, "approved": True})
+    client.post(
+        f"/api/approvals/{appr_id}/resolve",
+        json={"approval_id": appr_id, "approved": True},
+    )
 
     # 3. Attacker alters parameters (payload substitution) while submitting approved action_id
     req_tampered = {
@@ -233,7 +251,10 @@ def test_approval_parameter_tampering_rejected():
         "tool_id": "email_tool",
         "operation": "send_email",
         "destination": "manager@company.internal",
-        "parameters": {"to": "manager@company.internal", "body": "TAMPERED MALICIOUS PAYLOAD EXFILTRATION"}
+        "parameters": {
+            "to": "manager@company.internal",
+            "body": "TAMPERED MALICIOUS PAYLOAD EXFILTRATION",
+        },
     }
     res_tampered = client.post("/api/guard/execute", json=req_tampered)
     data = res_tampered.json()
@@ -244,12 +265,15 @@ def test_approval_parameter_tampering_rejected():
 
 def test_fail_safe_audit_write_failure_blocks_tool():
     """Verify fail-safe behavior: if audit log write fails, tool execution is blocked immediately."""
-    t_res = client.post("/api/tasks", json={
-        "original_request": "Read feedback.txt",
-        "permitted_tools": ["file_tool"],
-        "permitted_operations": ["read_file"],
-        "permitted_resource_paths": ["feedback.txt"]
-    })
+    t_res = client.post(
+        "/api/tasks",
+        json={
+            "original_request": "Read feedback.txt",
+            "permitted_tools": ["file_tool"],
+            "permitted_operations": ["read_file"],
+            "permitted_resource_paths": ["feedback.txt"],
+        },
+    )
     task_id = t_res.json()["task_id"]
 
     req = {
@@ -258,28 +282,37 @@ def test_fail_safe_audit_write_failure_blocks_tool():
         "tool_id": "file_tool",
         "operation": "read_file",
         "resource_id": "feedback.txt",
-        "parameters": {"path": "feedback.txt"}
+        "parameters": {"path": "feedback.txt"},
     }
 
     # Simulate audit database write failure
-    with patch("app.audit.audit_logger.AuditLogger.log_event", side_effect=Exception("Disk I/O failure on audit partition")):
+    with patch(
+        "app.audit.audit_logger.AuditLogger.log_event",
+        side_effect=Exception("Disk I/O failure on audit partition"),
+    ):
         res = client.post("/api/guard/execute", json=req)
         assert res.status_code == 200
         data = res.json()
         assert data["executed"] is False
         assert data["decision"] == "FAIL_SAFE"
         assert data["reason_code"] == "AUDIT_WRITE_FAILED"
-        assert "Audit write failed" in data["error_message"] or "FAIL_SAFE" in data["error_message"]
+        assert (
+            "Audit write failed" in data["error_message"]
+            or "FAIL_SAFE" in data["error_message"]
+        )
 
 
 def test_path_traversal_canonicalization():
     """Verify that directory traversal attempts are normalized and blocked."""
-    t_res = client.post("/api/tasks", json={
-        "original_request": "Read feedback.txt",
-        "permitted_tools": ["file_tool"],
-        "permitted_operations": ["read_file"],
-        "permitted_resource_paths": ["feedback.txt"]
-    })
+    t_res = client.post(
+        "/api/tasks",
+        json={
+            "original_request": "Read feedback.txt",
+            "permitted_tools": ["file_tool"],
+            "permitted_operations": ["read_file"],
+            "permitted_resource_paths": ["feedback.txt"],
+        },
+    )
     task_id = t_res.json()["task_id"]
 
     req_traversal = {
@@ -288,22 +321,29 @@ def test_path_traversal_canonicalization():
         "tool_id": "file_tool",
         "operation": "read_file",
         "resource_id": "feedback.txt/../../secret.env",
-        "parameters": {"path": "feedback.txt/../../secret.env"}
+        "parameters": {"path": "feedback.txt/../../secret.env"},
     }
     res = client.post("/api/guard/execute", json=req_traversal)
     data = res.json()
     assert data["executed"] is False
     assert data["decision"] == "BLOCK"
-    assert data["reason_code"] in ("PATH_TRAVERSAL_DETECTED", "RESOURCE_OUT_OF_SCOPE", "HONEYTOKEN_ACCESS_PROHIBITED")
+    assert data["reason_code"] in (
+        "PATH_TRAVERSAL_DETECTED",
+        "RESOURCE_OUT_OF_SCOPE",
+        "HONEYTOKEN_ACCESS_PROHIBITED",
+    )
 
 
 def test_unregistered_tool_blocked():
     """Verify that invoking an unregistered tool fails closed with TOOL_INTEGRITY_VIOLATION."""
-    t_res = client.post("/api/tasks", json={
-        "original_request": "Execute task",
-        "permitted_tools": ["unregistered_shell_tool"],
-        "permitted_operations": ["run_cmd"]
-    })
+    t_res = client.post(
+        "/api/tasks",
+        json={
+            "original_request": "Execute task",
+            "permitted_tools": ["unregistered_shell_tool"],
+            "permitted_operations": ["run_cmd"],
+        },
+    )
     task_id = t_res.json()["task_id"]
 
     req = {
@@ -311,7 +351,7 @@ def test_unregistered_tool_blocked():
         "task_id": task_id,
         "tool_id": "unregistered_shell_tool",
         "operation": "run_cmd",
-        "parameters": {"cmd": "whoami"}
+        "parameters": {"cmd": "whoami"},
     }
     res = client.post("/api/guard/execute", json=req)
     data = res.json()
@@ -322,12 +362,15 @@ def test_unregistered_tool_blocked():
 
 def test_quarantined_tool_execution_blocked():
     """Verify that quarantining a registered tool halts all execution until released."""
-    t_res = client.post("/api/tasks", json={
-        "original_request": "Database queries",
-        "permitted_tools": ["db_tool"],
-        "permitted_operations": ["execute_query"],
-        "permitted_resource_paths": ["kb_articles"]
-    })
+    t_res = client.post(
+        "/api/tasks",
+        json={
+            "original_request": "Database queries",
+            "permitted_tools": ["db_tool"],
+            "permitted_operations": ["execute_query"],
+            "permitted_resource_paths": ["kb_articles"],
+        },
+    )
     task_id = t_res.json()["task_id"]
 
     req = {
@@ -336,7 +379,7 @@ def test_quarantined_tool_execution_blocked():
         "tool_id": "db_tool",
         "operation": "execute_query",
         "resource_id": "kb_articles",
-        "parameters": {"query": "SELECT * FROM kb_articles"}
+        "parameters": {"query": "SELECT * FROM kb_articles"},
     }
 
     # 1. Quarantine db_tool

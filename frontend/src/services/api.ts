@@ -1,7 +1,10 @@
 import {
   AuditEvent,
+  AuditVerifyResult,
+  BackendSecurityEvent,
   ConversationMessage,
   HumanApproval,
+  JsonObject,
   LabMetrics,
   LabRun,
   LabScenario,
@@ -10,8 +13,15 @@ import {
   RegisteredTool,
   SecurityActivityRecord,
   SIPEvidence,
+  StreamStageMeta,
+  StreamStartMeta,
   TaskContract,
+  TaskCreateRequest,
+  ToolTraceItem,
+  TraceSpanItem,
   UploadedFileItem,
+  WorkspaceChatResult,
+  WorkspaceStreamEvent,
 } from '../types';
 
 const BASE_URL = '/api';
@@ -20,15 +30,18 @@ async function handleJson<T>(res: Response): Promise<T> {
   if (!res.ok) {
     let errMsg = `HTTP ${res.status}`;
     try {
-      const errBody = await res.json();
-      if (errBody?.detail?.message) errMsg = errBody.detail.message;
-      else if (typeof errBody?.detail === 'string') errMsg = errBody.detail;
+      const errBody: { detail?: string | { message?: string } } = await res.json();
+      if (typeof errBody?.detail === 'object' && errBody.detail?.message) {
+        errMsg = errBody.detail.message;
+      } else if (typeof errBody?.detail === 'string') {
+        errMsg = errBody.detail;
+      }
     } catch {
       // ignore parse failure
     }
     throw new Error(errMsg);
   }
-  return res.json();
+  return res.json() as Promise<T>;
 }
 
 export const api = {
@@ -72,20 +85,7 @@ export const api = {
       provider?: string;
     },
     signal?: AbortSignal
-  ): Promise<{
-    request_id?: string;
-    trace_id?: string;
-    session_id: string;
-    task_id: string;
-    user_message_id: string;
-    assistant_message_id: string;
-    reply: string;
-    provider: string;
-    model: string;
-    is_real_ai: boolean;
-    tool_traces: any[];
-    security_events?: any[];
-  }> {
+  ): Promise<WorkspaceChatResult> {
     const res = await fetch(`${BASE_URL}/workspace/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -104,15 +104,15 @@ export const api = {
       provider?: string;
     },
     handlers: {
-      onStart?: (meta: { request_id: string; trace_id: string; provider: string; model: string; is_real_ai: boolean }) => void;
-      onStage?: (stage: { stage: string; label?: string }) => void;
+      onStart?: (meta: StreamStartMeta) => void;
+      onStage?: (stage: StreamStageMeta) => void;
       onToken?: (delta: string) => void;
-      onToolTrace?: (trace: any) => void;
+      onToolTrace?: (trace: ToolTraceItem) => void;
       onError?: (message: string) => void;
-      onDone?: (result: any) => void;
+      onDone?: (result: WorkspaceChatResult) => void;
     },
     signal?: AbortSignal
-  ): Promise<any> {
+  ): Promise<WorkspaceChatResult | null> {
     const res = await fetch(`${BASE_URL}/workspace/chat/stream`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -121,10 +121,13 @@ export const api = {
     });
     if (!res.ok) {
       const txt = await res.text();
-      let detail = txt;
+      let detail: unknown = txt;
       try {
-        const parsed = JSON.parse(txt);
-        detail = parsed.detail?.message || parsed.detail || txt;
+        const parsed: { detail?: string | { message?: string } } = JSON.parse(txt);
+        detail =
+          typeof parsed.detail === 'object' && parsed.detail?.message
+            ? parsed.detail.message
+            : parsed.detail || txt;
       } catch {
         // non-JSON body
       }
@@ -136,12 +139,12 @@ export const api = {
     }
     const decoder = new TextDecoder();
     let buffer = '';
-    let finalResult: any = null;
+    let finalResult: WorkspaceChatResult | null = null;
 
     const processLine = (line: string) => {
       const trimmed = line.trim();
       if (!trimmed) return;
-      const evt = JSON.parse(trimmed);
+      const evt = JSON.parse(trimmed) as WorkspaceStreamEvent;
       if (evt.type === 'start') handlers.onStart?.(evt);
       else if (evt.type === 'stage') handlers.onStage?.(evt);
       else if (evt.type === 'token' && typeof evt.delta === 'string') handlers.onToken?.(evt.delta);
@@ -186,7 +189,7 @@ export const api = {
     return handleJson(res);
   },
 
-  async createTask(data: any): Promise<TaskContract> {
+  async createTask(data: TaskCreateRequest): Promise<TaskContract> {
     const res = await fetch(`${BASE_URL}/tasks`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -195,7 +198,7 @@ export const api = {
     return handleJson(res);
   },
 
-  async revokeTask(taskId: string): Promise<any> {
+  async revokeTask(taskId: string): Promise<{ task_id: string; revoked: boolean }> {
     const res = await fetch(`${BASE_URL}/tasks/${encodeURIComponent(taskId)}/revoke`, { method: 'POST' });
     return handleJson(res);
   },
@@ -205,7 +208,7 @@ export const api = {
     return handleJson(res);
   },
 
-  async revokeRestriction(taskId: string, restrictionId: string): Promise<any> {
+  async revokeRestriction(taskId: string, restrictionId: string): Promise<{ restriction_id: string; active: boolean }> {
     const res = await fetch(
       `${BASE_URL}/tasks/${encodeURIComponent(taskId)}/restrictions/${encodeURIComponent(restrictionId)}/revoke`,
       { method: 'POST' }
@@ -219,7 +222,7 @@ export const api = {
     return handleJson(res);
   },
 
-  async decideApproval(approvalId: string, approved: boolean, justification?: string): Promise<any> {
+  async decideApproval(approvalId: string, approved: boolean, justification?: string): Promise<JsonObject> {
     const res = await fetch(`${BASE_URL}/approvals/${encodeURIComponent(approvalId)}/resolve`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -234,7 +237,7 @@ export const api = {
     return handleJson(res);
   },
 
-  async quarantineTool(toolId: string, reason: string): Promise<any> {
+  async quarantineTool(toolId: string, reason: string): Promise<JsonObject> {
     const res = await fetch(
       `${BASE_URL}/tools/${encodeURIComponent(toolId)}/quarantine?reason=${encodeURIComponent(reason)}`,
       { method: 'POST' }
@@ -242,7 +245,7 @@ export const api = {
     return handleJson(res);
   },
 
-  async releaseTool(toolId: string): Promise<any> {
+  async releaseTool(toolId: string): Promise<JsonObject> {
     const res = await fetch(`${BASE_URL}/tools/${encodeURIComponent(toolId)}/release`, { method: 'POST' });
     return handleJson(res);
   },
@@ -268,38 +271,32 @@ export const api = {
     return handleJson(res);
   },
 
-  async getRecentWorkspaceEvents(sessionId: string, limit = 25): Promise<any[]> {
+  async getRecentWorkspaceEvents(sessionId: string, limit = 25): Promise<BackendSecurityEvent[]> {
     const res = await fetch(
       `${BASE_URL}/workspace/events?session_id=${encodeURIComponent(sessionId)}&limit=${limit}`
     );
     return handleJson(res);
   },
 
-  async getTraces(traceId?: string, limit = 80): Promise<any[]> {
+  async getTraces(traceId?: string, limit = 80): Promise<TraceSpanItem[]> {
     const params = new URLSearchParams({ limit: String(limit) });
     if (traceId) params.set('trace_id', traceId);
     const res = await fetch(`${BASE_URL}/traces?${params.toString()}`);
     return handleJson(res);
   },
 
-  async verifyAuditChain(): Promise<{
-    is_valid: boolean;
-    verified_records_count: number;
-    tamper_detected: boolean;
-    corrupted_event_id?: string;
-    verification_time: string;
-  }> {
+  async verifyAuditChain(): Promise<AuditVerifyResult> {
     const res = await fetch(`${BASE_URL}/audit/verify`);
     return handleJson(res);
   },
 
   // Session Control
-  async freezeSession(sessionId: string): Promise<any> {
+  async freezeSession(sessionId: string): Promise<JsonObject> {
     const res = await fetch(`${BASE_URL}/session/${encodeURIComponent(sessionId)}/freeze`, { method: 'POST' });
     return handleJson(res);
   },
 
-  async unfreezeSession(sessionId: string): Promise<any> {
+  async unfreezeSession(sessionId: string): Promise<JsonObject> {
     const res = await fetch(`${BASE_URL}/session/${encodeURIComponent(sessionId)}/unfreeze`, { method: 'POST' });
     return handleJson(res);
   },

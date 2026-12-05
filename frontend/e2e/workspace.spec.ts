@@ -135,5 +135,15 @@ test.describe('LIVE SECURITY GUARD E2E & Accessibility', () => {
 
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog', { name: 'Navigation menu' })).toHaveCount(0);
+
+    // Inspect Security Details drawer opens, focuses Close button, and Escape closes cleanly
+    const drawerBtn = page.getByRole('button', { name: 'Open security details' });
+    await drawerBtn.click();
+    const secDialog = page.getByRole('dialog', { name: 'Security Details and Evidence' });
+    await expect(secDialog).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Close security details drawer' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(secDialog).toHaveCount(0);
+    await expect(drawerBtn).toBeFocused();
   });
 });

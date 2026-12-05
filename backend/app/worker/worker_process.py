@@ -3,6 +3,7 @@ Standalone Protected Tool Worker process entrypoint (stdio JSON-RPC).
 Allows the Security Gateway to invoke protected tools across a separate OS process
 boundary where the Agent Client has zero access to BusinessDatabase or GUARD_WORKER_SECRET.
 """
+
 import json
 import sys
 

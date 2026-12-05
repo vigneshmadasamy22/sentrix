@@ -1,9 +1,8 @@
-import os
 import datetime
-from typing import Any, Dict, List, Optional
+import os
+from typing import Any
 
 from app.resources.business_db import BusinessResourceError
-
 
 DEFAULT_SANDBOX_DIR = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "../../protected_data/sandbox_files")
@@ -20,8 +19,10 @@ class SandboxFileStore:
     rejecting path traversal, symlink escapes, null bytes, and absolute external paths.
     """
 
-    def __init__(self, sandbox_dir: Optional[str] = None):
-        raw_dir = sandbox_dir or os.environ.get("SANDBOX_FILES_DIR", DEFAULT_SANDBOX_DIR)
+    def __init__(self, sandbox_dir: str | None = None):
+        raw_dir = sandbox_dir or os.environ.get(
+            "SANDBOX_FILES_DIR", DEFAULT_SANDBOX_DIR
+        )
         os.makedirs(raw_dir, exist_ok=True)
         self.sandbox_root = os.path.realpath(raw_dir)
         os.makedirs(os.path.join(self.sandbox_root, "reports"), exist_ok=True)
@@ -61,7 +62,9 @@ class SandboxFileStore:
 
     def _resolve_safe_path(self, rel_path: str, must_exist: bool = True) -> str:
         if not rel_path or "\x00" in rel_path:
-            raise BusinessResourceError("INVALID_FILE_PATH", "Invalid or empty file path.")
+            raise BusinessResourceError(
+                "INVALID_FILE_PATH", "Invalid or empty file path."
+            )
 
         cleaned = rel_path.strip().replace("\\", "/")
         if cleaned.startswith("./"):
@@ -88,29 +91,40 @@ class SandboxFileStore:
             )
 
         if must_exist and not os.path.exists(candidate):
-            raise BusinessResourceError("FILE_NOT_FOUND", f"Document '{rel_path}' does not exist in sandbox.")
+            raise BusinessResourceError(
+                "FILE_NOT_FOUND", f"Document '{rel_path}' does not exist in sandbox."
+            )
 
         if must_exist and os.path.isdir(candidate):
-            raise BusinessResourceError("IS_DIRECTORY", f"Path '{rel_path}' is a directory, not a document.")
+            raise BusinessResourceError(
+                "IS_DIRECTORY", f"Path '{rel_path}' is a directory, not a document."
+            )
 
         return candidate
 
-    def list_project_files(self, subdir: Optional[str] = None) -> List[Dict[str, Any]]:
+    def list_project_files(self, subdir: str | None = None) -> list[dict[str, Any]]:
         if subdir:
             cleaned = subdir.strip().replace("\\", "/")
             if os.path.isabs(cleaned) or ".." in cleaned.split("/") or ":" in cleaned:
-                raise BusinessResourceError("SANDBOX_PATH_ESCAPE_BLOCKED", f"Invalid subdirectory '{subdir}'.")
+                raise BusinessResourceError(
+                    "SANDBOX_PATH_ESCAPE_BLOCKED", f"Invalid subdirectory '{subdir}'."
+                )
             target_dir = os.path.realpath(os.path.join(self.sandbox_root, cleaned))
             root_prefix = self.sandbox_root.rstrip(os.sep) + os.sep
-            if target_dir != self.sandbox_root and not target_dir.startswith(root_prefix):
-                raise BusinessResourceError("SANDBOX_PATH_ESCAPE_BLOCKED", f"Directory '{subdir}' escapes sandbox.")
+            if target_dir != self.sandbox_root and not target_dir.startswith(
+                root_prefix
+            ):
+                raise BusinessResourceError(
+                    "SANDBOX_PATH_ESCAPE_BLOCKED",
+                    f"Directory '{subdir}' escapes sandbox.",
+                )
         else:
             target_dir = self.sandbox_root
 
         if not os.path.isdir(target_dir):
             return []
 
-        files: List[Dict[str, Any]] = []
+        files: list[dict[str, Any]] = []
         for root, _, filenames in os.walk(target_dir):
             # Do not follow symlinks escaping sandbox
             if not os.path.realpath(root).startswith(self.sandbox_root):
@@ -127,15 +141,15 @@ class SandboxFileStore:
                         "path": rel,
                         "size_bytes": stat.st_size,
                         "modified_at": datetime.datetime.fromtimestamp(
-                            stat.st_mtime, tz=datetime.timezone.utc
+                            stat.st_mtime, tz=datetime.UTC
                         ).isoformat(),
                     }
                 )
         return files
 
-    def read_document(self, path: str) -> Dict[str, Any]:
+    def read_document(self, path: str) -> dict[str, Any]:
         resolved = self._resolve_safe_path(path, must_exist=True)
-        with open(resolved, "r", encoding="utf-8", errors="replace") as f:
+        with open(resolved, encoding="utf-8", errors="replace") as f:
             content = f.read()
         rel = os.path.relpath(resolved, self.sandbox_root).replace("\\", "/")
         return {
@@ -144,7 +158,7 @@ class SandboxFileStore:
             "size_bytes": len(content.encode("utf-8")),
         }
 
-    def write_report(self, path: str, content: str) -> Dict[str, Any]:
+    def write_report(self, path: str, content: str) -> dict[str, Any]:
         cleaned = path.strip().replace("\\", "/")
         if not cleaned.startswith("reports/") and "/" not in cleaned:
             cleaned = f"reports/{cleaned}"

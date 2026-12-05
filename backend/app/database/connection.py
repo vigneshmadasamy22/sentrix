@@ -1,10 +1,13 @@
 import os
+
 from sqlalchemy import create_engine, event, text
-from sqlalchemy.orm import sessionmaker, declarative_base
+from sqlalchemy.orm import declarative_base, sessionmaker
 
 DB_PATH = os.environ.get("DATABASE_URL", "sqlite:///./live_guard.db")
 if DB_PATH.startswith("sqlite"):
-    engine = create_engine(DB_PATH, connect_args={"check_same_thread": False, "timeout": 15.0})
+    engine = create_engine(
+        DB_PATH, connect_args={"check_same_thread": False, "timeout": 15.0}
+    )
 
     @event.listens_for(engine, "connect")
     def _set_sqlite_pragmas(dbapi_connection, connection_record):  # noqa: ARG001
@@ -35,15 +38,21 @@ def get_db():
 
 def init_db():
     from app.database import models  # noqa
+
     Base.metadata.create_all(bind=engine)
     if DB_PATH.startswith("sqlite"):
         with engine.begin() as conn:
-            cols = {row[1] for row in conn.execute(text("PRAGMA table_info(task_contracts)")).fetchall()}
+            cols = {
+                row[1]
+                for row in conn.execute(
+                    text("PRAGMA table_info(task_contracts)")
+                ).fetchall()
+            }
             if "permitted_data_categories" not in cols:
                 conn.execute(
                     text(
                         "ALTER TABLE task_contracts ADD COLUMN permitted_data_categories "
-                        "TEXT DEFAULT '[\"ORDER_STATUS\",\"ORDER_SUMMARY\",\"CUSTOMER_IDENTITY\"]'"
+                        'TEXT DEFAULT \'["ORDER_STATUS","ORDER_SUMMARY","CUSTOMER_IDENTITY"]\''
                     )
                 )
             for idx_sql in (

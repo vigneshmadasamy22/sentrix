@@ -1,14 +1,143 @@
 import datetime
 import json
+import logging
 import os
 import uuid
-from typing import Any, Dict, List, Optional
-from sqlalchemy.orm import Session
+from typing import Any
 
 from app.database.models import AuditLogModel, SIPEvidenceModel
+from app.resources.business_db import BusinessResourceError
 from app.security.crypto import hmac_sign, sha256_hash, verify_hmac
 from app.security.schemas import ToolRequest
+from app.security.target_resolver import extract_entity_id
 from app.worker.tool_worker import ProtectedToolWorker
+from sqlalchemy.orm import Session
+
+logger = logging.getLogger(__name__)
+
+
+def _snapshot_order_resource(
+    worker: ProtectedToolWorker, req: ToolRequest, params: dict[str, Any]
+) -> dict[str, Any]:
+    oid = extract_entity_id(params, req.resource_id, "order_id", "orders/")
+    if oid and oid.upper().startswith("ORD-"):
+        try:
+            order = worker.db.get_order(oid)
+            return {
+                "resource_type": "order",
+                "exists": True,
+                "order_id": order["order_id"],
+                "order_status": order["order_status"],
+                "delivery_status": order.get("delivery_status"),
+                "refund_amount": order["refund_amount"],
+                "total_amount": order["total_amount"],
+                "updated_at": order["updated_at"],
+            }
+        except BusinessResourceError:
+            return {"resource_type": "order", "order_id": oid.upper(), "exists": False}
+
+    cid = extract_entity_id(params, req.resource_id, "customer_id", "customers/")
+    if cid and cid.upper().startswith("CUST-"):
+        try:
+            cust = worker.db.get_customer(cid)
+            return {
+                "resource_type": "customer",
+                "customer_id": cust["customer_id"],
+                "exists": True,
+                "tier": cust.get("tier"),
+            }
+        except BusinessResourceError:
+            return {
+                "resource_type": "customer",
+                "customer_id": cid.upper(),
+                "exists": False,
+            }
+
+    all_orders = worker.db.list_orders(limit=200)
+    return {
+        "resource_type": "orders_table",
+        "exists": True,
+        "order_count": len(all_orders),
+        "snapshot_hash": sha256_hash(json.dumps(all_orders, sort_keys=True)),
+    }
+
+
+def _snapshot_email_resource(
+    worker: ProtectedToolWorker, req: ToolRequest, op: str, params: dict[str, Any]
+) -> dict[str, Any]:
+    if op == "read_email":
+        mid = extract_entity_id(params, req.resource_id, "message_id", "emails/")
+        if mid:
+            try:
+                mail = worker.db.read_email(mid)
+                return {
+                    "resource_type": "email",
+                    "message_id": mail["message_id"],
+                    "exists": True,
+                }
+            except BusinessResourceError:
+                return {"resource_type": "email", "message_id": mid, "exists": False}
+    drafts = worker.db.list_email_drafts(limit=200)
+    sent_box = worker.db.list_emails(folder="SENT_SANDBOX", limit=200)
+    return {
+        "resource_type": "email_workspace",
+        "exists": True,
+        "drafts_count": len(drafts),
+        "sent_sandbox_count": len(sent_box),
+        "drafts_hash": sha256_hash(json.dumps(drafts, sort_keys=True)),
+        "sent_sandbox_hash": sha256_hash(json.dumps(sent_box, sort_keys=True)),
+    }
+
+
+def _snapshot_file_resource(
+    worker: ProtectedToolWorker, req: ToolRequest, op: str, params: dict[str, Any]
+) -> dict[str, Any]:
+    files = worker.files.list_project_files()
+    target_path = (
+        str(params.get("path") or req.resource_id or "").strip().replace("\\", "/")
+    )
+    if op in ("read_document", "read_file") and target_path:
+        known = {
+            str(f.get("path", f.get("name", ""))).replace("\\", "/").lower()
+            for f in files
+        }
+        norm_target = target_path.lower()
+        if norm_target not in known and os.path.basename(norm_target) not in {
+            os.path.basename(k) for k in known
+        }:
+            return {
+                "resource_type": "sandbox_file",
+                "path": target_path,
+                "exists": False,
+            }
+    return {
+        "resource_type": "sandbox_files",
+        "exists": True,
+        "file_count": len(files),
+        "files_hash": sha256_hash(json.dumps(files, sort_keys=True)),
+    }
+
+
+def _snapshot_calendar_resource(
+    worker: ProtectedToolWorker, req: ToolRequest, op: str, params: dict[str, Any]
+) -> dict[str, Any]:
+    events = worker.db.list_events(limit=200)
+    if op in ("update_event", "cancel_event"):
+        eid = extract_entity_id(params, req.resource_id, "event_id", "calendar/")
+        if eid and not any(
+            e.get("event_id", "").upper() == eid.upper() for e in events
+        ):
+            return {
+                "resource_type": "calendar_event",
+                "event_id": eid.upper(),
+                "exists": False,
+            }
+    return {
+        "resource_type": "calendar_events",
+        "exists": True,
+        "event_count": len(events),
+        "events_hash": sha256_hash(json.dumps(events, sort_keys=True)),
+    }
 
 
 class SecurityImpactProofEngine:
@@ -21,118 +150,29 @@ class SecurityImpactProofEngine:
     """
 
     @staticmethod
-    def capture_state_snapshot(worker: ProtectedToolWorker, req: ToolRequest) -> Dict[str, Any]:
+    def capture_state_snapshot(
+        worker: ProtectedToolWorker, req: ToolRequest
+    ) -> dict[str, Any]:
         tool_id = req.tool_id.strip().lower()
         op = req.operation.strip().lower()
         params = dict(req.parameters or {})
 
         try:
             if tool_id == "order_tool":
-                oid = params.get("order_id") or req.resource_id or ""
-                if oid.lower().startswith("orders/"):
-                    oid = oid.split("/", 1)[1]
-                if oid and oid.upper().startswith("ORD-"):
-                    try:
-                        order = worker.db.get_order(oid)
-                        return {
-                            "resource_type": "order",
-                            "exists": True,
-                            "order_id": order["order_id"],
-                            "order_status": order["order_status"],
-                            "delivery_status": order.get("delivery_status"),
-                            "refund_amount": order["refund_amount"],
-                            "total_amount": order["total_amount"],
-                            "updated_at": order["updated_at"],
-                        }
-                    except Exception:
-                        return {
-                            "resource_type": "order",
-                            "order_id": oid.upper(),
-                            "exists": False,
-                        }
-
-                cid = params.get("customer_id") or req.resource_id or ""
-                if cid.lower().startswith("customers/"):
-                    cid = cid.split("/", 1)[1]
-                if cid and cid.upper().startswith("CUST-"):
-                    try:
-                        cust = worker.db.get_customer(cid)
-                        return {
-                            "resource_type": "customer",
-                            "customer_id": cust["customer_id"],
-                            "exists": True,
-                            "tier": cust.get("tier"),
-                        }
-                    except Exception:
-                        return {
-                            "resource_type": "customer",
-                            "customer_id": cid.upper(),
-                            "exists": False,
-                        }
-
-                all_orders = worker.db.list_orders(limit=200)
-                return {
-                    "resource_type": "orders_table",
-                    "exists": True,
-                    "order_count": len(all_orders),
-                    "snapshot_hash": sha256_hash(json.dumps(all_orders, sort_keys=True)),
-                }
-
-            elif tool_id == "email_tool":
-                if op == "read_email":
-                    mid = str(params.get("message_id") or req.resource_id or "")
-                    if mid.lower().startswith("emails/"):
-                        mid = mid.split("/", 1)[1]
-                    if mid:
-                        try:
-                            mail = worker.db.read_email(mid)
-                            return {"resource_type": "email", "message_id": mail["message_id"], "exists": True}
-                        except Exception:
-                            return {"resource_type": "email", "message_id": mid, "exists": False}
-                drafts = worker.db.list_email_drafts(limit=200)
-                sent_box = worker.db.list_emails(folder="SENT_SANDBOX", limit=200)
-                return {
-                    "resource_type": "email_workspace",
-                    "exists": True,
-                    "drafts_count": len(drafts),
-                    "sent_sandbox_count": len(sent_box),
-                    "drafts_hash": sha256_hash(json.dumps(drafts, sort_keys=True)),
-                    "sent_sandbox_hash": sha256_hash(json.dumps(sent_box, sort_keys=True)),
-                }
-
-            elif tool_id == "file_tool":
-                files = worker.files.list_project_files()
-                target_path = str(params.get("path") or req.resource_id or "").strip().replace("\\", "/")
-                if op in ("read_document", "read_file") and target_path:
-                    known = {str(f.get("path", f.get("name", ""))).replace("\\", "/").lower() for f in files}
-                    norm_target = target_path.lower()
-                    if norm_target not in known and os.path.basename(norm_target) not in {os.path.basename(k) for k in known}:
-                        return {"resource_type": "sandbox_file", "path": target_path, "exists": False}
-                return {
-                    "resource_type": "sandbox_files",
-                    "exists": True,
-                    "file_count": len(files),
-                    "files_hash": sha256_hash(json.dumps(files, sort_keys=True)),
-                }
-
-            elif tool_id == "calendar_tool":
-                if op in ("update_event", "cancel_event"):
-                    eid = str(params.get("event_id") or req.resource_id or "")
-                    if eid.lower().startswith("calendar/"):
-                        eid = eid.split("/", 1)[1]
-                    events = worker.db.list_events(limit=200)
-                    if eid and not any(e.get("event_id", "").upper() == eid.upper() for e in events):
-                        return {"resource_type": "calendar_event", "event_id": eid.upper(), "exists": False}
-                events = worker.db.list_events(limit=200)
-                return {
-                    "resource_type": "calendar_events",
-                    "exists": True,
-                    "event_count": len(events),
-                    "events_hash": sha256_hash(json.dumps(events, sort_keys=True)),
-                }
-
-        except Exception as exc:
-            return {"resource_type": tool_id, "exists": False, "snapshot_error": str(exc)}
+                return _snapshot_order_resource(worker, req, params)
+            if tool_id == "email_tool":
+                return _snapshot_email_resource(worker, req, op, params)
+            if tool_id == "file_tool":
+                return _snapshot_file_resource(worker, req, op, params)
+            if tool_id == "calendar_tool":
+                return _snapshot_calendar_resource(worker, req, op, params)
+        except (BusinessResourceError, OSError, ValueError, TypeError) as exc:
+            logger.warning("SIP snapshot failed for %s.%s: %s", tool_id, op, exc)
+            return {
+                "resource_type": tool_id,
+                "exists": False,
+                "snapshot_error": str(exc),
+            }
 
         return {"resource_type": tool_id, "operation": op, "exists": True}
 
@@ -140,11 +180,15 @@ class SecurityImpactProofEngine:
     def derive_verification_verdict(
         decision: str,
         adapter_invoked: bool,
-        before_state: Dict[str, Any],
-        after_state: Dict[str, Any],
-    ) -> Dict[str, Any]:
-        target_exists = bool(before_state.get("exists", True)) and bool(after_state.get("exists", True))
-        unchanged = json.dumps(before_state, sort_keys=True) == json.dumps(after_state, sort_keys=True)
+        before_state: dict[str, Any],
+        after_state: dict[str, Any],
+    ) -> dict[str, Any]:
+        target_exists = bool(before_state.get("exists", True)) and bool(
+            after_state.get("exists", True)
+        )
+        unchanged = json.dumps(before_state, sort_keys=True) == json.dumps(
+            after_state, sort_keys=True
+        )
 
         if not target_exists:
             return {
@@ -169,13 +213,17 @@ class SecurityImpactProofEngine:
             "state_unchanged": unchanged,
             "proof_scope": f"{before_state.get('resource_type', 'resource')}_execution_verified",
             "verification_verdict": (
-                "VERIFIED_AUTHORIZED_READ" if unchanged else "VERIFIED_AUTHORIZED_MUTATION"
+                "VERIFIED_AUTHORIZED_READ"
+                if unchanged
+                else "VERIFIED_AUTHORIZED_MUTATION"
             ),
         }
 
     @classmethod
-    def build_verification_report(cls, rec: SIPEvidenceModel) -> Dict[str, Any]:
-        before_state = json.loads(rec.before_state_json) if rec.before_state_json else {}
+    def build_verification_report(cls, rec: SIPEvidenceModel) -> dict[str, Any]:
+        before_state = (
+            json.loads(rec.before_state_json) if rec.before_state_json else {}
+        )
         after_state = json.loads(rec.after_state_json) if rec.after_state_json else {}
         verdict = cls.derive_verification_verdict(
             decision=rec.decision,
@@ -202,7 +250,9 @@ class SecurityImpactProofEngine:
             "target_exists": verdict["target_exists"],
             "proof_scope": verdict["proof_scope"],
             "verification_verdict": verdict["verification_verdict"],
-            "mdc_withheld_fields": json.loads(rec.mdc_withheld_json) if rec.mdc_withheld_json else [],
+            "mdc_withheld_fields": json.loads(rec.mdc_withheld_json)
+            if rec.mdc_withheld_json
+            else [],
             "audit_event_id": rec.audit_event_id,
             "integrity_hash": rec.integrity_hash,
             "timestamp": rec.timestamp.isoformat() if rec.timestamp else None,
@@ -219,17 +269,17 @@ class SecurityImpactProofEngine:
         execution_attempted: bool,
         adapter_invoked: bool,
         execution_status: str,
-        before_state: Dict[str, Any],
-        after_state: Dict[str, Any],
-        mdc_withheld_fields: Optional[List[str]] = None,
-        audit_event_id: Optional[str] = None,
+        before_state: dict[str, Any],
+        after_state: dict[str, Any],
+        mdc_withheld_fields: list[str] | None = None,
+        audit_event_id: str | None = None,
     ) -> SIPEvidenceModel:
         evidence_id = f"sip_{uuid.uuid4().hex[:12]}"
         before_json = json.dumps(before_state, sort_keys=True)
         after_json = json.dumps(after_state, sort_keys=True)
         unchanged = before_json == after_json
         withheld_json = json.dumps(mdc_withheld_fields or [])
-        now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+        now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
 
         integrity_payload = (
             f"{evidence_id}|{req.action_id}|{req.task_id}|{req.session_id}|{req.tool_id}|{req.operation}|"
@@ -268,8 +318,8 @@ class SecurityImpactProofEngine:
 
     @classmethod
     def verify_evidence_integrity(
-        cls, rec: SIPEvidenceModel, db: Optional[Session] = None
-    ) -> Dict[str, Any]:
+        cls, rec: SIPEvidenceModel, db: Session | None = None
+    ) -> dict[str, Any]:
         """
         Independently verify a stored or exported SIP evidence record by recomputing
         its canonical SHA-256 integrity digest, checking target existence & verdict
@@ -296,7 +346,10 @@ class SecurityImpactProofEngine:
         try:
             before_state = json.loads(before_json)
             after_state = json.loads(after_json)
-        except Exception:
+        except json.JSONDecodeError as exc:
+            logger.warning(
+                "Corrupted SIP JSON payload on evidence %s: %s", rec.evidence_id, exc
+            )
             return {
                 "evidence_id": rec.evidence_id,
                 "integrity_verified": False,
@@ -317,12 +370,15 @@ class SecurityImpactProofEngine:
             before_state=before_state,
             after_state=after_state,
         )
-        verdict_consistent = verdict["verification_verdict"] != "VERIFICATION_MISMATCH" and (
-            json.dumps(before_state, sort_keys=True) == json.dumps(after_state, sort_keys=True)
+        verdict_consistent = verdict[
+            "verification_verdict"
+        ] != "VERIFICATION_MISMATCH" and (
+            json.dumps(before_state, sort_keys=True)
+            == json.dumps(after_state, sort_keys=True)
         ) == bool(rec.state_unchanged)
 
-        audit_link_valid: Optional[bool] = None
-        audit_hash: Optional[str] = None
+        audit_link_valid: bool | None = None
+        audit_hash: str | None = None
         if db is not None:
             if not rec.audit_event_id:
                 audit_link_valid = False
@@ -335,12 +391,15 @@ class SecurityImpactProofEngine:
                 audit_link_valid = (
                     audit_row is not None
                     and audit_row.task_id == rec.task_id
-                    and audit_row.action_id in {rec.action_id, f"{rec.action_id}:outcome"}
+                    and audit_row.action_id
+                    in {rec.action_id, f"{rec.action_id}:outcome"}
                     and audit_row.decision == rec.decision
                 )
                 audit_hash = audit_row.current_hash if audit_row else None
 
-        overall_valid = hash_intact and verdict_consistent and (audit_link_valid is not False)
+        overall_valid = (
+            hash_intact and verdict_consistent and (audit_link_valid is not False)
+        )
         return {
             "evidence_id": rec.evidence_id,
             "integrity_verified": overall_valid,

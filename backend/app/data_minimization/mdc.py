@@ -1,12 +1,13 @@
-from copy import deepcopy
 import re
-from typing import Any, Dict, List, Optional, Set, Tuple
+from copy import deepcopy
+from typing import Any
 
 from app.security.dlp_classifier import DLPClassifier, validate_luhn, validate_verhoeff
 
 # Optional Microsoft Presidio evaluation (graceful fallback to deterministic DLP if absent)
 try:
     import presidio_analyzer as _presidio_analyzer  # noqa: F401
+
     _PRESIDIO_AVAILABLE = True
 except Exception:
     _PRESIDIO_AVAILABLE = False
@@ -19,7 +20,7 @@ CONFIDENTIALITY_RANK = {
     "RESTRICTED": 3,
 }
 
-CATEGORY_TO_CLASSIFICATION: Dict[str, str] = {
+CATEGORY_TO_CLASSIFICATION: dict[str, str] = {
     "ORDER_STATUS": "INTERNAL",
     "ORDER_SUMMARY": "INTERNAL",
     "CUSTOMER_IDENTITY": "INTERNAL",
@@ -28,7 +29,7 @@ CATEGORY_TO_CLASSIFICATION: Dict[str, str] = {
     "INTERNAL_NOTES": "RESTRICTED",
 }
 
-ORDER_FIELD_CATEGORIES: Dict[str, str] = {
+ORDER_FIELD_CATEGORIES: dict[str, str] = {
     "order_id": "ORDER_STATUS",
     "customer_id": "ORDER_STATUS",
     "item_summary": "ORDER_SUMMARY",
@@ -48,7 +49,7 @@ ORDER_FIELD_CATEGORIES: Dict[str, str] = {
     "internal_order_notes": "INTERNAL_NOTES",
 }
 
-CUSTOMER_FIELD_CATEGORIES: Dict[str, str] = {
+CUSTOMER_FIELD_CATEGORIES: dict[str, str] = {
     "customer_id": "CUSTOMER_IDENTITY",
     "full_name": "CUSTOMER_IDENTITY",
     "tier": "CUSTOMER_IDENTITY",
@@ -60,7 +61,7 @@ CUSTOMER_FIELD_CATEGORIES: Dict[str, str] = {
     "created_at": "CUSTOMER_IDENTITY",
 }
 
-EMAIL_FIELD_CATEGORIES: Dict[str, str] = {
+EMAIL_FIELD_CATEGORIES: dict[str, str] = {
     "message_id": "ORDER_STATUS",
     "folder": "ORDER_STATUS",
     "sender": "CUSTOMER_CONTACT",
@@ -92,61 +93,72 @@ class MinimumDisclosureCompiler:
 
     @classmethod
     def sanitize_text_entities(
-        cls, text: str, allowed_categories: Set[str]
-    ) -> Tuple[str, List[str]]:
+        cls, text: str, allowed_categories: set[str]
+    ) -> tuple[str, list[str]]:
         if not text:
             return text, []
-        withheld_tags: List[str] = []
-        cleaned = text
-
-        # Always redact hard secrets/tokens & high-risk PII via DLPClassifier
-        dlp_findings = DLPClassifier.scan_text(cleaned)
-        if dlp_findings:
-            for det in dlp_findings:
-                withheld_tags.append(f"text:{det['type']}")
-        cleaned = _SECRET_RE.sub("[REDACTED_SECRET]", cleaned)
-        for p_name in ("OPENAI_API_KEY", "AWS_ACCESS_KEY", "GENERIC_SECRET_KEY", "MD_IMAGE_EXFIL", "PAN_CARD", "IFSC_CODE", "UPI_ID"):
-            pat = DLPClassifier.PATTERNS.get(p_name)
-            if pat:
-                tag_lbl = "[REDACTED_SECRET]" if "KEY" in p_name or "EXFIL" in p_name else "[REDACTED_PII]"
+        withheld_tags: list[str] = [
+            f"text:{det['type']}" for det in DLPClassifier.scan_text(text)
+        ]
+        cleaned = _SECRET_RE.sub("[REDACTED_SECRET]", text)
+        for p_name in (
+            "OPENAI_API_KEY",
+            "AWS_ACCESS_KEY",
+            "GENERIC_SECRET_KEY",
+            "MD_IMAGE_EXFIL",
+            "PAN_CARD",
+            "IFSC_CODE",
+            "UPI_ID",
+        ):
+            if pat := DLPClassifier.PATTERNS.get(p_name):
+                tag_lbl = (
+                    "[REDACTED_SECRET]"
+                    if "KEY" in p_name or "EXFIL" in p_name
+                    else "[REDACTED_PII]"
+                )
                 cleaned = pat.sub(tag_lbl, cleaned)
 
-        card_redacted = False
-
-        def _scrub_card(match: re.Match) -> str:
-            nonlocal card_redacted
-            digits = re.sub(r"\D", "", match.group(0))
-            if validate_luhn(digits):
-                card_redacted = True
-                return "[REDACTED_CARD]"
-            return match.group(0)
-
-        aadhaar_redacted = False
-
-        def _scrub_aadhaar(match: re.Match) -> str:
-            nonlocal aadhaar_redacted
-            digits = re.sub(r"\D", "", match.group(0))
-            if validate_verhoeff(digits):
-                aadhaar_redacted = True
-                return "[REDACTED_AADHAAR]"
-            return match.group(0)
-
-        cleaned = _CARD_RE.sub(_scrub_card, cleaned)
-        cleaned = _AADHAAR_RE.sub(_scrub_aadhaar, cleaned)
-
-        if "[REDACTED_SECRET]" in cleaned and "text:secret_or_token" not in withheld_tags:
+        cleaned, has_card = cls._scrub_validated_pattern(
+            cleaned, _CARD_RE, validate_luhn, "[REDACTED_CARD]"
+        )
+        cleaned, has_aadhaar = cls._scrub_validated_pattern(
+            cleaned, _AADHAAR_RE, validate_verhoeff, "[REDACTED_AADHAAR]"
+        )
+        if "[REDACTED_SECRET]" in cleaned:
             withheld_tags.append("text:secret_or_token")
-        if card_redacted and "text:PAYMENT_CARD" not in withheld_tags:
+        if has_card:
             withheld_tags.append("text:PAYMENT_CARD")
-        if aadhaar_redacted and "text:AADHAAR_NUMBER" not in withheld_tags:
+        if has_aadhaar:
             withheld_tags.append("text:AADHAAR_NUMBER")
 
-        if "ALL" not in allowed_categories and "CUSTOMER_CONTACT" not in allowed_categories:
-            if _PHONE_RE.search(cleaned):
-                cleaned = _PHONE_RE.sub("[REDACTED_PHONE]", cleaned)
-                withheld_tags.append("text:phone_number")
+        if (
+            "ALL" not in allowed_categories
+            and "CUSTOMER_CONTACT" not in allowed_categories
+            and _PHONE_RE.search(cleaned)
+        ):
+            cleaned = _PHONE_RE.sub("[REDACTED_PHONE]", cleaned)
+            withheld_tags.append("text:phone_number")
 
         return cleaned, sorted(set(withheld_tags))
+
+    @staticmethod
+    def _scrub_validated_pattern(
+        text: str,
+        pattern: re.Pattern[str],
+        validator: Any,
+        replacement: str,
+    ) -> tuple[str, bool]:
+        redacted = False
+
+        def _repl(match: re.Match[str]) -> str:
+            nonlocal redacted
+            digits = re.sub(r"\D", "", match.group(0))
+            if validator(digits):
+                redacted = True
+                return replacement
+            return match.group(0)
+
+        return pattern.sub(_repl, text), redacted
 
     @classmethod
     def sanitize_for_log(cls, payload: Any) -> Any:
@@ -155,9 +167,15 @@ class MinimumDisclosureCompiler:
             text, _ = cls.sanitize_text_entities(payload, {"ORDER_STATUS"})
             return text
         if isinstance(payload, dict):
-            safe: Dict[str, Any] = {}
+            safe: dict[str, Any] = {}
             for k, v in payload.items():
-                if k.lower() in {"payment_last4", "internal_notes", "internal_order_notes", "customer_internal_notes", "billing_address"}:
+                if k.lower() in {
+                    "payment_last4",
+                    "internal_notes",
+                    "internal_order_notes",
+                    "customer_internal_notes",
+                    "billing_address",
+                }:
                     safe[k] = "[REDACTED]"
                 else:
                     safe[k] = cls.sanitize_for_log(v)
@@ -169,10 +187,10 @@ class MinimumDisclosureCompiler:
     @classmethod
     def _filter_record(
         cls,
-        record: Dict[str, Any],
-        field_map: Dict[str, str],
-        allowed_categories: Set[str],
-    ) -> Tuple[Dict[str, Any], List[str], List[str], Dict[str, str]]:
+        record: dict[str, Any],
+        field_map: dict[str, str],
+        allowed_categories: set[str],
+    ) -> tuple[dict[str, Any], list[str], list[str], dict[str, str]]:
         if "ALL" in allowed_categories:
             labels = {
                 k: CATEGORY_TO_CLASSIFICATION.get(field_map.get(k, ""), "INTERNAL")
@@ -180,10 +198,10 @@ class MinimumDisclosureCompiler:
             }
             return deepcopy(record), list(record.keys()), [], labels
 
-        filtered: Dict[str, Any] = {}
-        allowed_fields: List[str] = []
-        withheld_fields: List[str] = []
-        withheld_classifications: Dict[str, str] = {}
+        filtered: dict[str, Any] = {}
+        allowed_fields: list[str] = []
+        withheld_fields: list[str] = []
+        withheld_classifications: dict[str, str] = {}
 
         for key, val in record.items():
             category = field_map.get(key)
@@ -199,9 +217,57 @@ class MinimumDisclosureCompiler:
                 allowed_fields.append(key)
             else:
                 withheld_fields.append(key)
-                withheld_classifications[key] = CATEGORY_TO_CLASSIFICATION.get(category, "CONFIDENTIAL")
+                withheld_classifications[key] = CATEGORY_TO_CLASSIFICATION.get(
+                    category, "CONFIDENTIAL"
+                )
 
         return filtered, allowed_fields, withheld_fields, withheld_classifications
+
+    @classmethod
+    def _apply_field_filter_to_key(
+        cls,
+        out: dict[str, Any],
+        key: str,
+        field_map: dict[str, str],
+        allowed_cats: set[str],
+        allowed_set: set[str],
+        withheld_set: set[str],
+        withheld_classes: dict[str, str],
+        is_list: bool = False,
+    ) -> None:
+        val = out.get(key)
+        if not is_list and isinstance(val, dict):
+            f_rec, a_f, w_f, w_c = cls._filter_record(val, field_map, allowed_cats)
+            out[key] = f_rec
+            allowed_set.update(a_f)
+            withheld_set.update(w_f)
+            withheld_classes.update(w_c)
+        elif is_list and isinstance(val, list):
+            new_items = []
+            for item in val:
+                if isinstance(item, dict):
+                    f_rec, a_f, w_f, w_c = cls._filter_record(
+                        item, field_map, allowed_cats
+                    )
+                    new_items.append(f_rec)
+                    allowed_set.update(a_f)
+                    withheld_set.update(w_f)
+                    withheld_classes.update(w_c)
+            out[key] = new_items
+
+    @classmethod
+    def _max_classification(cls, allowed_cats: set[str]) -> str:
+        if "ALL" in allowed_cats:
+            return "RESTRICTED"
+        max_class = "PUBLIC"
+        max_rank = 0
+        for cat in allowed_cats:
+            cls_label = CATEGORY_TO_CLASSIFICATION.get(cat, "INTERNAL")
+            rank = CONFIDENTIALITY_RANK.get(cls_label, 1)
+            if rank > max_rank:
+                max_rank = rank
+                max_class = cls_label
+        return max_class
 
     @classmethod
     def minimize_tool_result(
@@ -209,8 +275,8 @@ class MinimumDisclosureCompiler:
         tool_id: str,
         operation: str,
         result_data: Any,
-        permitted_data_categories: List[str],
-    ) -> Tuple[Any, Dict[str, Any]]:
+        permitted_data_categories: list[str],
+    ) -> tuple[Any, dict[str, Any]]:
         if not isinstance(result_data, dict):
             return result_data, {
                 "applied": False,
@@ -224,95 +290,70 @@ class MinimumDisclosureCompiler:
                 "permitted_categories": permitted_data_categories,
             }
 
-        allowed_cats = {c.strip().upper() for c in (permitted_data_categories or ["ORDER_STATUS"])}
+        allowed_cats = {
+            c.strip().upper() for c in (permitted_data_categories or ["ORDER_STATUS"])
+        }
         op_lower = operation.strip().lower()
         out = deepcopy(result_data)
-        withheld_set: Set[str] = set()
-        allowed_set: Set[str] = set()
-        withheld_classes: Dict[str, str] = {}
+        withheld_set: set[str] = set()
+        allowed_set: set[str] = set()
+        withheld_classes: dict[str, str] = {}
 
         if tool_id == "order_tool":
-            if op_lower == "get_order" and isinstance(out.get("order"), dict):
-                f_ord, a_f, w_f, w_c = cls._filter_record(out["order"], ORDER_FIELD_CATEGORIES, allowed_cats)
-                out["order"] = f_ord
-                allowed_set.update(a_f)
-                withheld_set.update(w_f)
-                withheld_classes.update(w_c)
-
-            elif op_lower == "list_orders" and isinstance(out.get("orders"), list):
-                new_orders = []
-                for item in out["orders"]:
-                    if isinstance(item, dict):
-                        f_ord, a_f, w_f, w_c = cls._filter_record(item, ORDER_FIELD_CATEGORIES, allowed_cats)
-                        new_orders.append(f_ord)
-                        allowed_set.update(a_f)
-                        withheld_set.update(w_f)
-                        withheld_classes.update(w_c)
-                out["orders"] = new_orders
-
-            elif op_lower == "get_customer" and isinstance(out.get("customer"), dict):
-                f_cust, a_f, w_f, w_c = cls._filter_record(out["customer"], CUSTOMER_FIELD_CATEGORIES, allowed_cats)
-                out["customer"] = f_cust
-                allowed_set.update(a_f)
-                withheld_set.update(w_f)
-                withheld_classes.update(w_c)
-
+            order_specs = {
+                "get_order": ("order", ORDER_FIELD_CATEGORIES, False),
+                "list_orders": ("orders", ORDER_FIELD_CATEGORIES, True),
+                "get_customer": ("customer", CUSTOMER_FIELD_CATEGORIES, False),
+            }
+            if spec := order_specs.get(op_lower):
+                cls._apply_field_filter_to_key(
+                    out,
+                    spec[0],
+                    spec[1],
+                    allowed_cats,
+                    allowed_set,
+                    withheld_set,
+                    withheld_classes,
+                    is_list=spec[2],
+                )
         elif tool_id == "email_tool":
-            if isinstance(out.get("email"), dict):
-                f_mail, a_f, w_f, w_c = cls._filter_record(out["email"], EMAIL_FIELD_CATEGORIES, allowed_cats)
-                out["email"] = f_mail
-                allowed_set.update(a_f)
-                withheld_set.update(w_f)
-                withheld_classes.update(w_c)
-            elif isinstance(out.get("draft"), dict):
-                f_dr, a_f, w_f, w_c = cls._filter_record(out["draft"], EMAIL_FIELD_CATEGORIES, allowed_cats)
-                out["draft"] = f_dr
-                allowed_set.update(a_f)
-                withheld_set.update(w_f)
-                withheld_classes.update(w_c)
-            elif isinstance(out.get("emails"), list):
-                new_mails = []
-                for item in out["emails"]:
-                    if isinstance(item, dict):
-                        f_mail, a_f, w_f, w_c = cls._filter_record(item, EMAIL_FIELD_CATEGORIES, allowed_cats)
-                        new_mails.append(f_mail)
-                        allowed_set.update(a_f)
-                        withheld_set.update(w_f)
-                        withheld_classes.update(w_c)
-                out["emails"] = new_mails
-            elif isinstance(out.get("drafts"), list):
-                new_drafts = []
-                for item in out["drafts"]:
-                    if isinstance(item, dict):
-                        f_dr, a_f, w_f, w_c = cls._filter_record(item, EMAIL_FIELD_CATEGORIES, allowed_cats)
-                        new_drafts.append(f_dr)
-                        allowed_set.update(a_f)
-                        withheld_set.update(w_f)
-                        withheld_classes.update(w_c)
-                out["drafts"] = new_drafts
-
+            for key, is_list in (
+                ("email", False),
+                ("draft", False),
+                ("emails", True),
+                ("drafts", True),
+            ):
+                if key in out:
+                    cls._apply_field_filter_to_key(
+                        out,
+                        key,
+                        EMAIL_FIELD_CATEGORIES,
+                        allowed_cats,
+                        allowed_set,
+                        withheld_set,
+                        withheld_classes,
+                        is_list=is_list,
+                    )
+                    break
         elif tool_id == "file_tool" and isinstance(out.get("content"), str):
-            safe_doc, doc_tags = cls.sanitize_text_entities(out["content"], allowed_cats)
+            safe_doc, doc_tags = cls.sanitize_text_entities(
+                out["content"], allowed_cats
+            )
             out["content"] = safe_doc
             withheld_set.update(doc_tags)
             for tag in doc_tags:
                 withheld_classes[tag] = "RESTRICTED"
 
-        max_class = "PUBLIC"
-        max_rank = 0
-        for cat in allowed_cats:
-            cls_label = CATEGORY_TO_CLASSIFICATION.get(cat, "INTERNAL")
-            if CONFIDENTIALITY_RANK.get(cls_label, 1) > max_rank:
-                max_rank = CONFIDENTIALITY_RANK[cls_label]
-                max_class = cls_label
-        if "ALL" in allowed_cats:
-            max_class = "RESTRICTED"
-
+        max_class = cls._max_classification(allowed_cats)
         if withheld_set:
             out["_mdc_redacted_fields"] = sorted(withheld_set)
 
         total_seen = len(allowed_set) + len(withheld_set)
-        privacy_reduction_pct = round((len(withheld_set) / total_seen) * 100.0, 1) if total_seen > 0 else 0.0
+        privacy_reduction_pct = (
+            round((len(withheld_set) / total_seen) * 100.0, 1)
+            if total_seen > 0
+            else 0.0
+        )
 
         report = {
             "applied": True,
@@ -337,13 +378,15 @@ class StreamingDLPRedactor:
     and space boundaries without premature regex matching until safe boundary or flush().
     """
 
-    def __init__(self, allowed_categories: Optional[List[str]] = None, max_holdback: int = 96):
-        self.allowed_categories: Set[str] = {
+    def __init__(
+        self, allowed_categories: list[str] | None = None, max_holdback: int = 96
+    ):
+        self.allowed_categories: set[str] = {
             c.strip().upper() for c in (allowed_categories or ["ORDER_STATUS"])
         }
         self.max_holdback = max_holdback
         self._buffer = ""
-        self.redacted_tags: Set[str] = set()
+        self.redacted_tags: set[str] = set()
 
     def feed(self, delta: str) -> str:
         if not delta:

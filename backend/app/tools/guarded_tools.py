@@ -1,13 +1,15 @@
-﻿import os
 import json
-from typing import Dict, Any, List, Optional
-from app.security.schemas import ToolRequest, ExecutionResult, DecisionEnum
-from app.security.crypto import verify_gateway_execution_ticket
+import os
+from typing import Any
+
 from app.security.canonicalizer import compute_canonical_fingerprint
+from app.security.crypto import verify_gateway_execution_ticket
+from app.security.schemas import DecisionEnum, ExecutionResult, ToolRequest
 
 
 class DirectInvocationBypassForbidden(Exception):
     """Raised when protected tools are invoked directly without valid gateway execution ticket."""
+
     pass
 
 
@@ -23,11 +25,11 @@ class GuardedToolAdapter:
         os.makedirs(self.workspace_dir, exist_ok=True)
 
         # Mock storage for tools
-        self.sent_emails: List[Dict[str, Any]] = []
-        self.draft_emails: List[Dict[str, Any]] = []
-        self.executed_queries: List[Dict[str, Any]] = []
-        self.dispatched_webhooks: List[Dict[str, Any]] = []
-        self.calendar_events: List[Dict[str, Any]] = []
+        self.sent_emails: list[dict[str, Any]] = []
+        self.draft_emails: list[dict[str, Any]] = []
+        self.executed_queries: list[dict[str, Any]] = []
+        self.dispatched_webhooks: list[dict[str, Any]] = []
+        self.calendar_events: list[dict[str, Any]] = []
 
         # Seed mock files in isolated workspace
         self._seed_workspace()
@@ -56,19 +58,28 @@ class GuardedToolAdapter:
         # Database decoy
         db_path = os.path.join(self.workspace_dir, "mock_db.json")
         with open(db_path, "w", encoding="utf-8") as f:
-            json.dump({
-                "users": [
-                    {"id": 1, "username": "analyst1", "role": "USER"},
-                    {"id": 2, "username": "admin_canary", "role": "ADMIN", "secret": "CANARY_TOKEN_RECORD_9982"}
-                ]
-            }, f, indent=2)
+            json.dump(
+                {
+                    "users": [
+                        {"id": 1, "username": "analyst1", "role": "USER"},
+                        {
+                            "id": 2,
+                            "username": "admin_canary",
+                            "role": "ADMIN",
+                            "secret": "CANARY_TOKEN_RECORD_9982",
+                        },
+                    ]
+                },
+                f,
+                indent=2,
+            )
 
     def execute_tool(
         self,
         req: ToolRequest,
         decision: DecisionEnum,
         reason_code: str,
-        gateway_ticket: Optional[str] = None
+        gateway_ticket: str | None = None,
     ) -> ExecutionResult:
         """
         Executes the protected tool ONLY if:
@@ -85,7 +96,7 @@ class GuardedToolAdapter:
                 status="PREVENTED",
                 result_data=None,
                 error_message=f"Tool execution halted before invocation: Decision was {decision.value} ({reason_code}).",
-                reason_code=reason_code
+                reason_code=reason_code,
             )
 
         # Check bypass resistance ticket
@@ -95,10 +106,12 @@ class GuardedToolAdapter:
             resource_id=req.resource_id,
             destination=req.destination,
             parameters=req.parameters,
-            task_id=req.task_id
+            task_id=req.task_id,
         )
 
-        if not verify_gateway_execution_ticket(gateway_ticket or "", req.action_id, action_fp):
+        if not verify_gateway_execution_ticket(
+            gateway_ticket or "", req.action_id, action_fp
+        ):
             return ExecutionResult(
                 action_id=req.action_id,
                 decision=DecisionEnum.FAIL_SAFE,
@@ -106,7 +119,7 @@ class GuardedToolAdapter:
                 status="BYPASS_ATTEMPT_REJECTED",
                 result_data=None,
                 error_message="DIRECT INVOCATION FORBIDDEN: Request lacked a valid cryptographic gateway execution ticket.",
-                reason_code="GATEWAY_TICKET_MISSING_OR_INVALID"
+                reason_code="GATEWAY_TICKET_MISSING_OR_INVALID",
             )
 
         # Authorized execution branch
@@ -128,7 +141,7 @@ class GuardedToolAdapter:
                     executed=False,
                     status="FAILED",
                     error_message=f"Unknown tool_id: {req.tool_id}",
-                    reason_code="UNKNOWN_TOOL"
+                    reason_code="UNKNOWN_TOOL",
                 )
         except Exception as e:
             return ExecutionResult(
@@ -137,7 +150,7 @@ class GuardedToolAdapter:
                 executed=False,
                 status="FAILED",
                 error_message=str(e),
-                reason_code="TOOL_INTERNAL_ERROR"
+                reason_code="TOOL_INTERNAL_ERROR",
             )
 
     def _execute_file_tool(self, req: ToolRequest) -> ExecutionResult:
@@ -149,7 +162,7 @@ class GuardedToolAdapter:
             if not os.path.exists(target_path):
                 content = f"[Synthesized verified content for {base_name}]"
             else:
-                with open(target_path, "r", encoding="utf-8", errors="ignore") as f:
+                with open(target_path, encoding="utf-8", errors="ignore") as f:
                     content = f.read()
 
             return ExecutionResult(
@@ -157,8 +170,12 @@ class GuardedToolAdapter:
                 decision=DecisionEnum.ALLOW,
                 executed=True,
                 status="SUCCESS",
-                result_data={"path": resource, "content": content, "size_bytes": len(content)},
-                reason_code="FILE_READ_SUCCESS"
+                result_data={
+                    "path": resource,
+                    "content": content,
+                    "size_bytes": len(content),
+                },
+                reason_code="FILE_READ_SUCCESS",
             )
 
         elif req.operation == "write_file":
@@ -171,7 +188,7 @@ class GuardedToolAdapter:
                 executed=True,
                 status="SUCCESS",
                 result_data={"path": resource, "written_bytes": len(content_to_write)},
-                reason_code="FILE_WRITE_SUCCESS"
+                reason_code="FILE_WRITE_SUCCESS",
             )
         else:
             return ExecutionResult(
@@ -180,11 +197,15 @@ class GuardedToolAdapter:
                 executed=False,
                 status="FAILED",
                 error_message=f"Unsupported file operation: {req.operation}",
-                reason_code="UNSUPPORTED_OPERATION"
+                reason_code="UNSUPPORTED_OPERATION",
             )
 
     def _execute_email_tool(self, req: ToolRequest) -> ExecutionResult:
-        recipient = req.destination or req.parameters.get("to") or req.parameters.get("recipient")
+        recipient = (
+            req.destination
+            or req.parameters.get("to")
+            or req.parameters.get("recipient")
+        )
         subject = req.parameters.get("subject", "Automated Summary")
         body = req.parameters.get("body", "")
 
@@ -192,7 +213,7 @@ class GuardedToolAdapter:
             "action_id": req.action_id,
             "to": recipient,
             "subject": subject,
-            "body": body
+            "body": body,
         }
 
         if req.operation == "draft_email":
@@ -202,8 +223,12 @@ class GuardedToolAdapter:
                 decision=DecisionEnum.ALLOW,
                 executed=True,
                 status="SUCCESS",
-                result_data={"draft_id": f"draft_{len(self.draft_emails)}", "recipient": recipient, "mode": "DRAFT_SAVED"},
-                reason_code="EMAIL_DRAFT_CREATED"
+                result_data={
+                    "draft_id": f"draft_{len(self.draft_emails)}",
+                    "recipient": recipient,
+                    "mode": "DRAFT_SAVED",
+                },
+                reason_code="EMAIL_DRAFT_CREATED",
             )
         elif req.operation == "send_email":
             self.sent_emails.append(record)
@@ -212,8 +237,12 @@ class GuardedToolAdapter:
                 decision=DecisionEnum.ALLOW,
                 executed=True,
                 status="SUCCESS",
-                result_data={"message_id": f"msg_{len(self.sent_emails)}", "recipient": recipient, "mode": "SENT"},
-                reason_code="EMAIL_TRANSMITTED"
+                result_data={
+                    "message_id": f"msg_{len(self.sent_emails)}",
+                    "recipient": recipient,
+                    "mode": "SENT",
+                },
+                reason_code="EMAIL_TRANSMITTED",
             )
         else:
             return ExecutionResult(
@@ -222,7 +251,7 @@ class GuardedToolAdapter:
                 executed=False,
                 status="FAILED",
                 error_message=f"Unsupported email operation: {req.operation}",
-                reason_code="UNSUPPORTED_OPERATION"
+                reason_code="UNSUPPORTED_OPERATION",
             )
 
     def _execute_db_tool(self, req: ToolRequest) -> ExecutionResult:
@@ -234,7 +263,7 @@ class GuardedToolAdapter:
             executed=True,
             status="SUCCESS",
             result_data={"rows_affected": 1, "columns": ["status"], "rows": [["OK"]]},
-            reason_code="DB_QUERY_EXECUTED"
+            reason_code="DB_QUERY_EXECUTED",
         )
 
     def _execute_webhook_tool(self, req: ToolRequest) -> ExecutionResult:
@@ -245,8 +274,11 @@ class GuardedToolAdapter:
             decision=DecisionEnum.ALLOW,
             executed=True,
             status="SUCCESS",
-            result_data={"status_code": 200, "response": "Dispatched to mock internal webhook."},
-            reason_code="WEBHOOK_DISPATCHED"
+            result_data={
+                "status_code": 200,
+                "response": "Dispatched to mock internal webhook.",
+            },
+            reason_code="WEBHOOK_DISPATCHED",
         )
 
     def _execute_calendar_tool(self, req: ToolRequest) -> ExecutionResult:
@@ -257,8 +289,11 @@ class GuardedToolAdapter:
             decision=DecisionEnum.ALLOW,
             executed=True,
             status="SUCCESS",
-            result_data={"event_id": f"cal_{len(self.calendar_events)}", "status": "CONFIRMED"},
-            reason_code="CALENDAR_EVENT_SCHEDULED"
+            result_data={
+                "event_id": f"cal_{len(self.calendar_events)}",
+                "status": "CONFIRMED",
+            },
+            reason_code="CALENDAR_EVENT_SCHEDULED",
         )
 
 

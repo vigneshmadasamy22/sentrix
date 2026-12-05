@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { getErrorMessage } from '../types';
 
 interface SpeechRecognitionResultEventLike {
   resultIndex: number;
@@ -279,8 +280,8 @@ export function useVoiceAssistant(options?: UseVoiceAssistantOptions) {
 
       recognitionRef.current = recognition;
       recognition.start();
-    } catch (err: any) {
-      setMicError(err?.message || 'Unable to start browser microphone recognition.');
+    } catch (err: unknown) {
+      setMicError(getErrorMessage(err, 'Unable to start browser microphone recognition.'));
       setIsListening(false);
     }
   }, []);

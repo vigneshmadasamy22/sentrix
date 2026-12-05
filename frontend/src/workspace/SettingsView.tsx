@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Settings, Cpu, Power, FlaskConical, Play } from 'lucide-react';
 import { api } from '../services/api';
-import { LabMetrics, LabScenario, ProviderStatus, RegisteredTool } from '../types';
+import { getErrorMessage, LabMetrics, LabScenario, ProviderStatus, RegisteredTool } from '../types';
 
 interface SettingsViewProps {
   sessionId: string;
@@ -21,21 +21,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [runningScenario, setRunningScenario] = useState<string | null>(null);
   const [labError, setLabError] = useState<string | null>(null);
 
-  const loadSettings = async () => {
-    const [p, t, s, m] = await Promise.all([
-      api.getProviderStatus(),
-      api.getTools(),
-      api.getLabScenarios(),
-      api.getLabMetrics(),
-    ]);
-    setProvider(p);
-    setTools(t);
-    setScenarios(s);
-    setLabMetrics(m);
-  };
-
   useEffect(() => {
-    loadSettings();
+    let active = true;
+    const fetchSettings = async () => {
+      try {
+        const [p, t, s, m] = await Promise.all([
+          api.getProviderStatus(),
+          api.getTools(),
+          api.getLabScenarios(),
+          api.getLabMetrics(),
+        ]);
+        if (!active) return;
+        setProvider(p);
+        setTools(t);
+        setScenarios(s);
+        setLabMetrics(m);
+      } catch (e: unknown) {
+        if (active) setLabError(getErrorMessage(e, 'Failed to load settings'));
+      }
+    };
+    void fetchSettings();
+    return () => {
+      active = false;
+    };
   }, []);
 
   const handleToggleFreeze = async () => {
@@ -55,8 +63,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       await api.runLabScenario(scenarioId, true);
       const metrics = await api.getLabMetrics();
       setLabMetrics(metrics);
-    } catch (e: any) {
-      setLabError(e.message || 'Lab execution failed');
+    } catch (e: unknown) {
+      setLabError(getErrorMessage(e, 'Lab execution failed'));
     } finally {
       setRunningScenario(null);
     }

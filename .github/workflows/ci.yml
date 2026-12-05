@@ -30,8 +30,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt ruff
 
-      - name: Lint backend with Ruff
-        run: ruff check app tests --select E9,F,B --ignore B008
+      - name: Lint & format-check backend with Ruff
+        run: |
+          ruff check app tests --select C901,F,B,W,I,UP --ignore UP035
+          ruff format --check app tests
 
       - name: Run deterministic security & unit tests
         env:

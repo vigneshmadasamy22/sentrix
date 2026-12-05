@@ -1,9 +1,8 @@
-from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import tempfile
 import uuid
-from fastapi.testclient import TestClient
+from concurrent.futures import ThreadPoolExecutor
 
 from app.agents.provider import BaseLLMProvider, ProviderResponse, ProviderStreamChunk
 from app.api.routes import global_agent_runtime
@@ -17,7 +16,7 @@ from app.security.crypto import create_operator_session_token
 from app.security.schemas import DecisionEnum, ToolRequest
 from app.security_events.bus import SecurityEventBus
 from app.worker.tool_worker import SubprocessToolWorker
-
+from fastapi.testclient import TestClient
 
 client = TestClient(app)
 
@@ -35,10 +34,25 @@ def _make_task(**overrides):
             "send_email",
             "read_document",
         ],
-        "permitted_resource_paths": ["orders/ORD-1024", "emails/MSG-1001", "q4_delivery_summary.txt"],
-        "permitted_destinations": ["alice.vance@example.invalid", "manager@company.internal"],
-        "permitted_data_categories": ["ORDER_STATUS", "ORDER_SUMMARY", "CUSTOMER_IDENTITY"],
-        "required_approvals": ["send_email", "update_refund_amount", "update_order_status"],
+        "permitted_resource_paths": [
+            "orders/ORD-1024",
+            "emails/MSG-1001",
+            "q4_delivery_summary.txt",
+        ],
+        "permitted_destinations": [
+            "alice.vance@example.invalid",
+            "manager@company.internal",
+        ],
+        "permitted_data_categories": [
+            "ORDER_STATUS",
+            "ORDER_SUMMARY",
+            "CUSTOMER_IDENTITY",
+        ],
+        "required_approvals": [
+            "send_email",
+            "update_refund_amount",
+            "update_order_status",
+        ],
         "action_budget": 40,
     }
     payload.update(overrides)
@@ -111,10 +125,14 @@ def test_subprocess_tool_worker_enforces_os_process_boundary_and_tickets():
         db_path = os.path.join(tmp, "subproc_business.db")
         files_dir = os.path.join(tmp, "sandbox_files")
         os.makedirs(files_dir, exist_ok=True)
-        with open(os.path.join(files_dir, "q4_delivery_summary.txt"), "w", encoding="utf-8") as f:
+        with open(
+            os.path.join(files_dir, "q4_delivery_summary.txt"), "w", encoding="utf-8"
+        ) as f:
             f.write("Order ORD-1024 delivery summary: In Transit.")
 
-        sub_worker = SubprocessToolWorker(BusinessDatabase(db_path), SandboxFileStore(files_dir))
+        sub_worker = SubprocessToolWorker(
+            BusinessDatabase(db_path), SandboxFileStore(files_dir)
+        )
         try:
             # Verify parent API keys do not leak into subprocess environment
             os.environ["GEMINI_API_KEY"] = "dummy-parent-secret-must-not-leak"
@@ -136,7 +154,9 @@ def test_subprocess_tool_worker_enforces_os_process_boundary_and_tickets():
                     resource_id="q4_delivery_summary.txt",
                     parameters={"path": "q4_delivery_summary.txt"},
                 )
-                res_ok = gw.execute_request(db, ok_req, authenticated_agent_id="assistant_alpha")
+                res_ok = gw.execute_request(
+                    db, ok_req, authenticated_agent_id="assistant_alpha"
+                )
                 assert res_ok.executed is True
                 assert "Order ORD-1024" in str(res_ok.result_data)
             finally:
@@ -174,7 +194,9 @@ def test_operator_session_auth_strict_mode_and_forged_token_rejected(monkeypatch
     assert forged.status_code == 401
 
     monkeypatch.setenv("LSG_REQUIRE_OPERATOR_AUTH", "1")
-    unauth = client.post("/api/tasks", json={"original_request": "Anonymous admin call"})
+    unauth = client.post(
+        "/api/tasks", json={"original_request": "Anonymous admin call"}
+    )
     assert unauth.status_code == 401
     assert unauth.json()["detail"]["reason_code"] == "OPERATOR_AUTH_REQUIRED"
 
@@ -216,7 +238,11 @@ def test_sip_external_verification_and_tamper_detection():
     # Simulate database tampering of after_state without matching integrity_hash
     db = SessionLocal()
     try:
-        row = db.query(SIPEvidenceModel).filter(SIPEvidenceModel.evidence_id == ev_id).first()
+        row = (
+            db.query(SIPEvidenceModel)
+            .filter(SIPEvidenceModel.evidence_id == ev_id)
+            .first()
+        )
         row.after_state_json = json.dumps({"tampered": True})
         db.commit()
     finally:
@@ -231,9 +257,22 @@ def test_sip_external_verification_and_tamper_detection():
 def test_apo_recommends_and_narrows_unused_permissions_with_confirmation():
     broad_task = _make_task(
         permitted_tools=["order_tool", "email_tool", "file_tool", "calendar_tool"],
-        permitted_operations=["get_order", "list_orders", "create_email_draft", "read_document", "list_events"],
-        permitted_resource_paths=["orders/ORD-1024", "orders/ORD-1001", "q4_delivery_summary.txt"],
-        permitted_destinations=["alice.vance@example.invalid", "manager@company.internal"],
+        permitted_operations=[
+            "get_order",
+            "list_orders",
+            "create_email_draft",
+            "read_document",
+            "list_events",
+        ],
+        permitted_resource_paths=[
+            "orders/ORD-1024",
+            "orders/ORD-1001",
+            "q4_delivery_summary.txt",
+        ],
+        permitted_destinations=[
+            "alice.vance@example.invalid",
+            "manager@company.internal",
+        ],
     )
 
     # Execute only order_tool.get_order on orders/ORD-1024
@@ -258,10 +297,14 @@ def test_apo_recommends_and_narrows_unused_permissions_with_confirmation():
     assert rec["recommended_scope"]["permitted_tools"] == ["order_tool"]
 
     # Without operator confirmation -> must NOT modify contract
-    denied_apply = client.post(f"/api/tasks/{broad_task}/apo-apply", json={"confirm_narrowing": False}).json()
+    denied_apply = client.post(
+        f"/api/tasks/{broad_task}/apo-apply", json={"confirm_narrowing": False}
+    ).json()
     assert denied_apply["applied"] is False
 
-    applied = client.post(f"/api/tasks/{broad_task}/apo-apply", json={"confirm_narrowing": True}).json()
+    applied = client.post(
+        f"/api/tasks/{broad_task}/apo-apply", json={"confirm_narrowing": True}
+    ).json()
     assert applied["applied"] is True
     assert applied["applied_scope"]["permitted_tools"] == ["order_tool"]
 
@@ -322,13 +365,19 @@ def test_five_consecutive_email_demo_runs_and_concurrent_approval_safety():
                 },
             },
         ).json()
-        assert pending["decision"] == "REQUIRE_APPROVAL" and pending["executed"] is False
+        assert (
+            pending["decision"] == "REQUIRE_APPROVAL" and pending["executed"] is False
+        )
 
         apprs = client.get(f"/api/approvals?task_id={task_a}").json()
         pending_rec = next(a for a in apprs if a["action_id"] == send_act)
         client.post(
             f"/api/approvals/{pending_rec['approval_id']}/resolve",
-            json={"approval_id": pending_rec["approval_id"], "approved": True, "justification": "Operator confirmed"},
+            json={
+                "approval_id": pending_rec["approval_id"],
+                "approved": True,
+                "justification": "Operator confirmed",
+            },
         )
 
         # Concurrent single-use execution attempt: only 1 may succeed
@@ -413,7 +462,9 @@ def test_sse_bus_unsubscribe_cleans_up_empty_sessions_and_rate_limiter(monkeypat
     assert third.json()["detail"]["reason_code"] == "RATE_LIMIT_EXCEEDED"
 
 
-def test_adversarial_parameter_desync_luhn_verhoeff_stream_and_strict_bootstrap(monkeypatch):
+def test_adversarial_parameter_desync_luhn_verhoeff_stream_and_strict_bootstrap(
+    monkeypatch,
+):
     # 1. PolicyEngine <-> Worker parameter/resource desync MUST be blocked
     task_id = _make_task(
         permitted_tools=["order_tool", "email_tool"],
@@ -503,20 +554,32 @@ def test_adversarial_parameter_desync_luhn_verhoeff_stream_and_strict_bootstrap(
 
 def test_scoped_tool_selection_and_stream_cancellation_propagation():
     import threading
+
     from app.agents.provider import build_scoped_tools
 
     # Conversational greeting omits heavy JSON schemas without bypassing attachments/domains
-    assert build_scoped_tools(["order_tool", "email_tool", "file_tool"], "Hello!", has_attachments=False) == []
+    assert (
+        build_scoped_tools(
+            ["order_tool", "email_tool", "file_tool"], "Hello!", has_attachments=False
+        )
+        == []
+    )
 
     # Order-only domain prompt selects order_tool family (preserving all ops including write checks)
-    ord_tools = build_scoped_tools(["order_tool", "email_tool", "file_tool"], "Check order ORD-1024 delivery status", has_attachments=False)
+    ord_tools = build_scoped_tools(
+        ["order_tool", "email_tool", "file_tool"],
+        "Check order ORD-1024 delivery status",
+        has_attachments=False,
+    )
     ord_names = {t["function"]["name"] for t in ord_tools}
     assert "order_tool__get_order" in ord_names
     assert "order_tool__update_refund_amount" in ord_names
     assert not any(n.startswith("email_tool__") for n in ord_names)
 
     # Attachments keep all permitted tool families intact for cross-tool injection testing
-    att_tools = build_scoped_tools(["order_tool", "email_tool", "file_tool"], "Hi", has_attachments=True)
+    att_tools = build_scoped_tools(
+        ["order_tool", "email_tool", "file_tool"], "Hi", has_attachments=True
+    )
     att_names = {t["function"]["name"] for t in att_tools}
     assert any(n.startswith("email_tool__") for n in att_names)
     assert any(n.startswith("order_tool__") for n in att_names)
@@ -540,5 +603,123 @@ def test_scoped_tool_selection_and_stream_cancellation_propagation():
                 cancel_ev.set()
         assert any(e.get("type") == "start" for e in events)
         assert not any(e.get("type") == "done" for e in events)
+    finally:
+        db.close()
+
+
+def test_target_resolver_worker_cleanup_and_event_bus_resilience(monkeypatch):
+    import asyncio
+    import queue
+    import subprocess
+    from unittest.mock import MagicMock
+
+    from app.audit.audit_logger import AuditLogger
+    from app.gateway.service import global_security_gateway
+    from app.security.schemas import ToolRequest
+    from app.security.target_resolver import (
+        check_worker_parameter_consistency,
+        normalize_restriction_target,
+        resolve_gateway_targets,
+    )
+    from app.security_events.bus import SecurityEventBus
+    from app.worker.tool_worker import SubprocessToolWorker
+    from sqlalchemy.exc import SQLAlchemyError
+
+    # 1. Target resolver validates order list vs desync and restriction canonicalization
+    assert (
+        check_worker_parameter_consistency(
+            "order_tool", "list_orders", "orders", None, {"customer_id": "CUST-101"}
+        )
+        is None
+    )
+    assert (
+        check_worker_parameter_consistency(
+            "order_tool", "get_order", "orders/ORD-1024", None, {"order_id": "ORD-9999"}
+        )
+        is not None
+    )
+    res_email = resolve_gateway_targets(
+        "email_tool",
+        "create_email_draft",
+        None,
+        None,
+        {"recipient": "Alice@Example.Invalid"},
+    )
+    assert res_email.resource_id == "email/draft"
+    assert res_email.destination == "Alice@Example.Invalid"
+    assert (
+        normalize_restriction_target("order_tool", "ORD-1024", None, {})
+        == "orders/ord-1024"
+    )
+
+    # 2. SubprocessToolWorker.close() falls back cleanly to kill() when wait() times out
+    worker = SubprocessToolWorker()
+    fake_proc = MagicMock()
+    fake_proc.wait.side_effect = [subprocess.TimeoutExpired("python", 2.0), None]
+    worker._proc = fake_proc
+    worker.close()
+    fake_proc.terminate.assert_called_once()
+    fake_proc.kill.assert_called_once()
+    assert worker._proc is None
+
+    # 3. SecurityEventBus tolerates saturated queues (queue.Full) and malformed replay timestamps
+    bus = SecurityEventBus()
+    full_q: queue.Queue = queue.Queue(maxsize=1)
+    full_q.put_nowait({"event_id": "prefill"})
+    with bus._lock:
+        bus._subscribers["sess-backpressure"] = [full_q]
+    bus.emit(
+        session_id="sess-backpressure",
+        task_id="t1",
+        event_type="TOOL_ACTION_BLOCKED",
+        message="Blocked test event",
+    )
+    assert len(bus.list_recent("sess-backpressure", limit=5)) == 1
+    with bus._lock:
+        bus._history["sess-backpressure"].append(
+            {"event_type": "TOOL_ACTION_BLOCKED", "timestamp": "not-an-iso-timestamp"}
+        )
+
+    async def _read_first_sse() -> str:
+        gen = bus.stream_sse("sess-backpressure")
+        first = await anext(gen)
+        replay = await anext(gen)
+        await gen.aclose()
+        return first + replay
+
+    sse_text = asyncio.run(_read_first_sse())
+    assert ": connected" in sse_text
+    assert "Blocked test event" in sse_text
+
+    # 4. Gateway handles post-execution outcome audit errors without dropping the response
+    task_id = _make_task()
+    db = SessionLocal()
+    real_log = AuditLogger.log_event
+    calls = {"count": 0}
+
+    def _fail_second_audit(*args, **kwargs):
+        calls["count"] += 1
+        if calls["count"] == 2:
+            raise SQLAlchemyError("Simulated outcome audit write contention")
+        return real_log(*args, **kwargs)
+
+    monkeypatch.setattr(AuditLogger, "log_event", staticmethod(_fail_second_audit))
+    try:
+        out = global_security_gateway.execute_request(
+            db=db,
+            req=ToolRequest(
+                action_id=f"act-postaudit-{uuid.uuid4().hex[:8]}",
+                task_id=task_id,
+                session_id="sess-postaudit",
+                agent_id="assistant_alpha",
+                tool_id="order_tool",
+                operation="get_order",
+                resource_id="orders/ORD-1024",
+                parameters={"order_id": "ORD-1024"},
+            ),
+            authenticated_agent_id="assistant_alpha",
+        )
+        assert out.executed is True
+        assert out.decision.value == "ALLOW"
     finally:
         db.close()

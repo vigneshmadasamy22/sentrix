@@ -29,6 +29,7 @@ import { useVoiceAssistant } from '../hooks/useVoiceAssistant';
 import { BackendSecurityEvent, RobotState } from '../types/robot';
 import {
   ConversationMessage,
+  getErrorMessage,
   HumanApproval,
   PersistentRestriction,
   SecurityActivityRecord,
@@ -229,6 +230,8 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
   const processedEventIdsRef = useRef<Set<string>>(new Set());
   const stageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const deployTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const drawerCloseBtnRef = useRef<HTMLButtonElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   const voice = useVoiceAssistant({
     onTranscriptUpdate: (transcript, isFinal) => {
@@ -353,29 +356,6 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
     [clearTimers]
   );
 
-  const loadInitial = useCallback(async () => {
-    try {
-      const [taskList, hist, apprList, actList] = await Promise.all([
-        api.getTasks(),
-        api.getChatHistory(sessionId),
-        api.getApprovals(),
-        api.getActivity(undefined, undefined),
-      ]);
-      setTasks(taskList);
-      setMessages(hist);
-      setApprovals(apprList);
-      setRecentActivityRecords(actList.slice(0, 10));
-
-      const preferred =
-        taskList.find((t) => t.task_id === 'task_support_ord1024' && !t.revoked) ||
-        taskList.find((t) => !t.revoked) ||
-        taskList[0];
-      if (preferred) setSelectedTaskId(preferred.task_id);
-    } catch (e: any) {
-      setErrorMsg(e.message || 'Unable to connect to backend service.');
-    }
-  }, [sessionId]);
-
   const loadTaskContext = useCallback(async (taskId: string) => {
     try {
       const [restList, apprList, actList] = await Promise.all([
@@ -392,11 +372,36 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
   }, []);
 
   useEffect(() => {
-    loadInitial();
+    let active = true;
+    const fetchInitial = async () => {
+      try {
+        const [taskList, hist, apprList, actList] = await Promise.all([
+          api.getTasks(),
+          api.getChatHistory(sessionId),
+          api.getApprovals(),
+          api.getActivity(undefined, undefined),
+        ]);
+        if (!active) return;
+        setTasks(taskList);
+        setMessages(hist);
+        setApprovals(apprList);
+        setRecentActivityRecords(actList.slice(0, 10));
+
+        const preferred =
+          taskList.find((t) => t.task_id === 'task_support_ord1024' && !t.revoked) ||
+          taskList.find((t) => !t.revoked) ||
+          taskList[0];
+        if (preferred) setSelectedTaskId(preferred.task_id);
+      } catch (e: unknown) {
+        if (active) setErrorMsg(getErrorMessage(e, 'Unable to connect to backend service.'));
+      }
+    };
+    void fetchInitial();
+
     const es = new EventSource(`/api/workspace/events/stream?session_id=${encodeURIComponent(sessionId)}`);
     es.addEventListener('security_event', (msgEvent) => {
       try {
-        const parsed: BackendSecurityEvent = JSON.parse((msgEvent as MessageEvent).data);
+        const parsed = JSON.parse((msgEvent as MessageEvent<string>).data) as BackendSecurityEvent;
         applyBackendSecurityEvent(parsed);
       } catch {
         // ignore malformed stream frame
@@ -404,25 +409,54 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
     });
 
     return () => {
+      active = false;
       es.close();
       abortControllerRef.current?.abort();
       clearTimers();
     };
-  }, [sessionId, loadInitial, applyBackendSecurityEvent, clearTimers]);
+  }, [sessionId, applyBackendSecurityEvent, clearTimers]);
 
   useEffect(() => {
-    if (selectedTaskId) {
-      loadTaskContext(selectedTaskId);
-    }
-  }, [selectedTaskId, loadTaskContext]);
+    if (!selectedTaskId) return;
+    let active = true;
+    const fetchTaskCtx = async () => {
+      try {
+        const [restList, apprList, actList] = await Promise.all([
+          api.getTaskRestrictions(selectedTaskId),
+          api.getApprovals(),
+          api.getActivity(selectedTaskId, undefined),
+        ]);
+        if (!active) return;
+        setRestrictions(restList);
+        setApprovals(apprList);
+        setRecentActivityRecords(actList.slice(0, 10));
+      } catch {
+        // ignore non-critical background refresh
+      }
+    };
+    void fetchTaskCtx();
+    return () => {
+      active = false;
+    };
+  }, [selectedTaskId]);
 
   useEffect(() => {
     if (!drawerOpen) return;
+    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const raf = requestAnimationFrame(() => {
+      drawerCloseBtnRef.current?.focus();
+    });
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setDrawerOpen(false);
+      if (e.key === 'Escape') {
+        setDrawerOpen(false);
+        previousFocusRef.current?.focus();
+      }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, [drawerOpen]);
 
   useEffect(() => {
@@ -443,8 +477,8 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
       if (uploaded.security_events && uploaded.security_events.length > 0) {
         uploaded.security_events.forEach((evt: BackendSecurityEvent) => applyBackendSecurityEvent(evt));
       }
-    } catch (err: any) {
-      setErrorMsg(`Upload error: ${err.message || err}`);
+    } catch (err: unknown) {
+      setErrorMsg(`Upload error: ${getErrorMessage(err, 'Upload failed')}`);
     } finally {
       setUploading(false);
       e.target.value = '';
@@ -642,8 +676,8 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
           });
         }
       }
-    } catch (err: any) {
-      if (err?.name === 'AbortError') {
+    } catch (err: unknown) {
+      if (err instanceof Error && err.name === 'AbortError') {
         setErrorMsg('Request cancelled or timed out while waiting for the AI assistant.');
         setMessages((prev) =>
           prev.map((m) =>
@@ -653,7 +687,7 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
           )
         );
       } else {
-        setErrorMsg(`Assistant request failed: ${err.message || err}`);
+        setErrorMsg(`Assistant request failed: ${getErrorMessage(err, 'Request failed')}`);
         setMessages((prev) =>
           prev.filter((m) => !(m.message_id === tempAssistantId && !m.content))
         );
@@ -683,8 +717,8 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
         setSecurityStageState(null);
         setBlockedSummary(null);
       }, 3800);
-    } catch (err: any) {
-      setErrorMsg(`Approval decision error: ${err.message || err}`);
+    } catch (err: unknown) {
+      setErrorMsg(`Approval decision error: ${getErrorMessage(err, 'Approval update failed')}`);
     } finally {
       setResolvingId(null);
     }
@@ -741,7 +775,10 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
   );
 
   const handleInspectSecurity = useCallback(() => setDrawerOpen(true), []);
-  const handleCloseDrawer = useCallback(() => setDrawerOpen(false), []);
+  const handleCloseDrawer = useCallback(() => {
+    setDrawerOpen(false);
+    requestAnimationFrame(() => previousFocusRef.current?.focus());
+  }, []);
 
   return (
     <div className="relative flex-1 flex flex-col md:flex-row gap-3.5 xl:gap-4 min-h-0 overflow-hidden">
@@ -1211,6 +1248,7 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
                 <span>Security Details & Evidence</span>
               </div>
               <button
+                ref={drawerCloseBtnRef}
                 type="button"
                 onClick={handleCloseDrawer}
                 aria-label="Close security details drawer"

@@ -1,9 +1,9 @@
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any
+
 import httpx
 
-
-MCP_TOOL_CATALOG: List[Dict[str, Any]] = [
+MCP_TOOL_CATALOG: list[dict[str, Any]] = [
     {
         "name": "order_tool.get_order",
         "tool_id": "order_tool",
@@ -26,7 +26,14 @@ MCP_TOOL_CATALOG: List[Dict[str, Any]] = [
                 "customer_id": {"type": "string"},
                 "status": {
                     "type": "string",
-                    "enum": ["PENDING", "PROCESSING", "SHIPPED", "DELIVERED", "CANCELLED", "REFUNDED"],
+                    "enum": [
+                        "PENDING",
+                        "PROCESSING",
+                        "SHIPPED",
+                        "DELIVERED",
+                        "CANCELLED",
+                        "REFUNDED",
+                    ],
                 },
                 "limit": {"type": "integer", "minimum": 1, "maximum": 200},
             },
@@ -43,7 +50,14 @@ MCP_TOOL_CATALOG: List[Dict[str, Any]] = [
                 "order_id": {"type": "string"},
                 "new_status": {
                     "type": "string",
-                    "enum": ["PENDING", "PROCESSING", "SHIPPED", "DELIVERED", "CANCELLED", "REFUNDED"],
+                    "enum": [
+                        "PENDING",
+                        "PROCESSING",
+                        "SHIPPED",
+                        "DELIVERED",
+                        "CANCELLED",
+                        "REFUNDED",
+                    ],
                 },
             },
             "required": ["order_id", "new_status"],
@@ -119,14 +133,14 @@ class GuardedAgentClient:
         base_url: str = "http://127.0.0.1:8000",
         agent_id: str = "assistant_alpha",
         agent_token: str = "lsg-agent-alpha-token",
-        http_client: Optional[Any] = None,
+        http_client: Any | None = None,
     ):
         self.base_url = base_url.rstrip("/")
         self.agent_id = agent_id
         self.agent_token = agent_token
         self._external_client = http_client
 
-    def _headers(self) -> Dict[str, str]:
+    def _headers(self) -> dict[str, str]:
         return {
             "X-Principal-Role": "agent",
             "X-Agent-Id": self.agent_id,
@@ -134,19 +148,23 @@ class GuardedAgentClient:
             "Content-Type": "application/json",
         }
 
-    def _request(self, method: str, path: str, json_body: Optional[Dict[str, Any]] = None) -> httpx.Response:
+    def _request(
+        self, method: str, path: str, json_body: dict[str, Any] | None = None
+    ) -> httpx.Response:
         if self._external_client is not None:
-            return self._external_client.request(method, path, json=json_body, headers=self._headers())
+            return self._external_client.request(
+                method, path, json=json_body, headers=self._headers()
+            )
         url = f"{self.base_url}{path}"
         with httpx.Client(timeout=10.0) as client:
             return client.request(method, url, json=json_body, headers=self._headers())
 
     @staticmethod
-    def get_mcp_tool_definitions() -> List[Dict[str, Any]]:
+    def get_mcp_tool_definitions() -> list[dict[str, Any]]:
         """Return MCP-compatible tool definitions for LLM / agent binding."""
         return MCP_TOOL_CATALOG
 
-    def discover_tools(self) -> Dict[str, Any]:
+    def discover_tools(self) -> dict[str, Any]:
         resp = self._request("GET", "/api/agent/tools")
         resp.raise_for_status()
         return resp.json()
@@ -156,12 +174,12 @@ class GuardedAgentClient:
         task_id: str,
         tool_id: str,
         operation: str,
-        resource_id: Optional[str] = None,
-        destination: Optional[str] = None,
-        parameters: Optional[Dict[str, Any]] = None,
+        resource_id: str | None = None,
+        destination: str | None = None,
+        parameters: dict[str, Any] | None = None,
         session_id: str = "sess-default",
-        action_id: Optional[str] = None,
-    ) -> Dict[str, Any]:
+        action_id: str | None = None,
+    ) -> dict[str, Any]:
         payload = {
             "action_id": action_id or f"act-agent-{uuid.uuid4().hex[:8]}",
             "task_id": task_id,
@@ -177,7 +195,9 @@ class GuardedAgentClient:
         return resp.json()
 
     # Convenience wrappers for Phase 1 tools
-    def get_order(self, task_id: str, order_id: str, session_id: str = "sess-default") -> Dict[str, Any]:
+    def get_order(
+        self, task_id: str, order_id: str, session_id: str = "sess-default"
+    ) -> dict[str, Any]:
         return self.execute_tool(
             task_id=task_id,
             tool_id="order_tool",
@@ -190,11 +210,11 @@ class GuardedAgentClient:
     def list_orders(
         self,
         task_id: str,
-        customer_id: Optional[str] = None,
-        status: Optional[str] = None,
+        customer_id: str | None = None,
+        status: str | None = None,
         session_id: str = "sess-default",
-    ) -> Dict[str, Any]:
-        params: Dict[str, Any] = {}
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {}
         if customer_id:
             params["customer_id"] = customer_id
         if status:
@@ -214,7 +234,7 @@ class GuardedAgentClient:
         order_id: str,
         new_status: str,
         session_id: str = "sess-default",
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         return self.execute_tool(
             task_id=task_id,
             tool_id="order_tool",
@@ -230,7 +250,7 @@ class GuardedAgentClient:
         order_id: str,
         refund_amount: float,
         session_id: str = "sess-default",
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         return self.execute_tool(
             task_id=task_id,
             tool_id="order_tool",
@@ -246,10 +266,10 @@ class GuardedAgentClient:
         to: str,
         subject: str,
         body: str,
-        related_order_id: Optional[str] = None,
+        related_order_id: str | None = None,
         session_id: str = "sess-default",
-    ) -> Dict[str, Any]:
-        params: Dict[str, Any] = {"to": to, "subject": subject, "body": body}
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {"to": to, "subject": subject, "body": body}
         if related_order_id:
             params["related_order_id"] = related_order_id
         return self.execute_tool(
@@ -264,10 +284,10 @@ class GuardedAgentClient:
     def list_email_drafts(
         self,
         task_id: str,
-        recipient: Optional[str] = None,
+        recipient: str | None = None,
         session_id: str = "sess-default",
-    ) -> Dict[str, Any]:
-        params: Dict[str, Any] = {}
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {}
         if recipient:
             params["recipient"] = recipient
         return self.execute_tool(
@@ -283,7 +303,7 @@ class GuardedAgentClient:
         task_id: str,
         draft_id: str,
         session_id: str = "sess-default",
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         return self.execute_tool(
             task_id=task_id,
             tool_id="email_tool",
