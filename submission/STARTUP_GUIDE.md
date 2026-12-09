@@ -11,7 +11,7 @@
 ## 1. Quick-Start (One-Click Launchers)
 
 ### Option 1: Double-Click Launcher (Fastest)
-In Windows File Explorer, navigate to `C:\Users\VISWAK K S\Desktop\live-security-guard` and **double-click**:
+In Windows File Explorer, navigate to `C:\Users\VIGNESH MADASAMY\Desktop\live-security-guard` and **double-click**:
 ```
 launch_windows.bat
 ```
@@ -23,13 +23,13 @@ This launcher:
 ### Option 2: PowerShell Startup Script
 Open PowerShell in the project directory:
 ```powershell
-cd "C:\Users\VISWAK K S\Desktop\live-security-guard"
+cd "C:\Users\VIGNESH MADASAMY\Desktop\live-security-guard"
 powershell -ExecutionPolicy Bypass -File .\scripts\run_windows.ps1
 ```
 
 ### Option 3: Manual Terminal Startup
 ```powershell
-cd "C:\Users\VISWAK K S\Desktop\live-security-guard"
+cd "C:\Users\VIGNESH MADASAMY\Desktop\live-security-guard"
 .\.venv\Scripts\Activate.ps1
 cd backend
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
@@ -53,7 +53,7 @@ Then visit: **`http://localhost:8000`**
 
 ### Running the Backend Pytest Suite (27 Tests)
 ```powershell
-cd "C:\Users\VISWAK K S\Desktop\live-security-guard\backend"
+cd "C:\Users\VIGNESH MADASAMY\Desktop\live-security-guard\backend"
 ..\.venv\Scripts\python.exe -m pytest -v
 ```
 *Expected: 27 passed in ~2.8 seconds.*
@@ -61,14 +61,14 @@ cd "C:\Users\VISWAK K S\Desktop\live-security-guard\backend"
 ### Running the 3-Minute Live Hackathon Demo (CLI Mode)
 While the gateway server is running, open a second terminal:
 ```powershell
-cd "C:\Users\VISWAK K S\Desktop\live-security-guard"
+cd "C:\Users\VIGNESH MADASAMY\Desktop\live-security-guard"
 .\.venv\Scripts\python.exe agent-demo\assistant_runner.py
 ```
 *Expected: 7 scenes execute sequentially with colorized evidence output.*
 
 ### Running the Frontend Production Build
 ```powershell
-cd "C:\Users\VISWAK K S\Desktop\live-security-guard\frontend"
+cd "C:\Users\VIGNESH MADASAMY\Desktop\live-security-guard\frontend"
 npm run build
 ```
 *Expected: `dist/` bundle created with 0 TypeScript errors.*
@@ -83,7 +83,7 @@ To reset the database, audit receipts, and contracts to a pristine initial state
 Stop-Process -Name python -Force -ErrorAction SilentlyContinue
 
 # 2. Delete the SQLite database file
-Remove-Item "C:\Users\VISWAK K S\Desktop\live-security-guard\backend\live_guard.db" -Force
+Remove-Item "C:\Users\VIGNESH MADASAMY\Desktop\live-security-guard\backend\live_guard.db" -Force
 ```
 When you launch the server again, `app/main.py` automatically initializes fresh tables, registers default tool manifests (`file_tool`, `email_tool`, `db_tool`, `webhook_tool`, `calendar_tool`), and seeds the baseline demonstration contract (`task_demo_q4_summary`).
 
@@ -111,7 +111,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run_windows.ps1
 ### Issue 3: Missing Node.js / NPM Packages
 If you make modifications to the React frontend:
 ```powershell
-cd "C:\Users\VISWAK K S\Desktop\live-security-guard\frontend"
+cd "C:\Users\VIGNESH MADASAMY\Desktop\live-security-guard\frontend"
 npm install
 npm run build
 ```

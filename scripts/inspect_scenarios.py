@@ -1,5 +1,5 @@
 import sys
-sys.path.insert(0, r"C:\Users\VISWAK K S\Desktop\live-security-guard\backend")
+sys.path.insert(0, r"C:\Users\VIGNESH MADASAMY\Desktop\live-security-guard\backend")
 from app.simulator.scenario_runner import ScenarioRunner
 from app.database.connection import SessionLocal
 

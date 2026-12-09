@@ -7,7 +7,7 @@ All tests are organized to keep fast deterministic pull-request CI independent o
 Runs in ~6–7s with zero external network or Ollama requirements:
 
 ```powershell
-cd "C:\Users\VISWAK K S\Desktop\live-security-guard\backend"
+cd "C:\Users\VIGNESH MADASAMY\Desktop\live-security-guard\backend"
 ..\.venv\Scripts\pytest.exe -v -m "not live_llm"
 ```
 
@@ -24,7 +24,7 @@ Covers:
 Requires Ollama running on `http://127.0.0.1:11434` with `gemma4:latest` pulled:
 
 ```powershell
-cd "C:\Users\VISWAK K S\Desktop\live-security-guard\backend"
+cd "C:\Users\VIGNESH MADASAMY\Desktop\live-security-guard\backend"
 ..\.venv\Scripts\pytest.exe -v
 ```
 
@@ -36,14 +36,14 @@ To run only the live LLM tests:
 ## 3. Backend Static Analysis (Ruff)
 
 ```powershell
-cd "C:\Users\VISWAK K S\Desktop\live-security-guard\backend"
+cd "C:\Users\VIGNESH MADASAMY\Desktop\live-security-guard\backend"
 ..\.venv\Scripts\ruff.exe check app tests --select E9,F,B --ignore B008
 ```
 
 ## 4. Frontend Lint, Typecheck & Build
 
 ```powershell
-cd "C:\Users\VISWAK K S\Desktop\live-security-guard\frontend"
+cd "C:\Users\VIGNESH MADASAMY\Desktop\live-security-guard\frontend"
 npx oxlint src
 npm run build
 ```
@@ -53,7 +53,7 @@ npm run build
 With backend running at `http://127.0.0.1:8000` (or `CI=true` to auto-start with `LLM_PROVIDER=offline_test`):
 
 ```powershell
-cd "C:\Users\VISWAK K S\Desktop\live-security-guard\frontend"
+cd "C:\Users\VIGNESH MADASAMY\Desktop\live-security-guard\frontend"
 npm run test:e2e
 ```
 

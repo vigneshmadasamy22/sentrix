@@ -131,7 +131,7 @@ Copy `.env.example` to `.env`:
 
 ### 2. Backend Setup & Startup
 ```powershell
-cd "C:\Users\VISWAK K S\Desktop\live-security-guard"
+cd "C:\Users\VIGNESH MADASAMY\Desktop\live-security-guard"
 python -m venv .venv
 .\.venv\Scripts\pip.exe install -r backend\requirements.txt
 
@@ -142,7 +142,7 @@ Open **http://127.0.0.1:8000** in your browser. Interactive OpenAPI docs are ava
 
 ### 3. Frontend Development & Production Build
 ```powershell
-cd "C:\Users\VISWAK K S\Desktop\live-security-guard\frontend"
+cd "C:\Users\VIGNESH MADASAMY\Desktop\live-security-guard\frontend"
 npm install
 npm run dev      # Vite dev server (proxies or targets local backend)
 npm run build    # TypeScript check + production dist/ served by FastAPI
@@ -154,7 +154,7 @@ npm run build    # TypeScript check + production dist/ served by FastAPI
 
 ```powershell
 # 1. Fast deterministic backend security & streaming tests (no Ollama needed)
-cd "C:\Users\VISWAK K S\Desktop\live-security-guard\backend"
+cd "C:\Users\VIGNESH MADASAMY\Desktop\live-security-guard\backend"
 ..\.venv\Scripts\pytest.exe -v -m "not live_llm"
 
 # 2. Full backend suite including live Ollama gemma4:latest vision/PDF tests

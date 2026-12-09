@@ -12,7 +12,7 @@
 
 ### Command:
 ```powershell
-cd "C:\Users\VISWAK K S\Desktop\live-security-guard\backend"
+cd "C:\Users\VIGNESH MADASAMY\Desktop\live-security-guard\backend"
 ..\.venv\Scripts\pytest.exe -v
 ```
 
@@ -20,7 +20,7 @@ cd "C:\Users\VISWAK K S\Desktop\live-security-guard\backend"
 ```text
 ============================= test session starts =============================
 platform win32 -- Python 3.13.7, pytest-9.2.0, pluggy-1.7.0
-rootdir: C:\Users\VISWAK K S\Desktop\live-security-guard\backend
+rootdir: C:\Users\VIGNESH MADASAMY\Desktop\live-security-guard\backend
 testpaths: tests
 plugins: anyio-4.16.0, mock-3.17.0
 collected 27 items
@@ -119,7 +119,7 @@ All metrics are computed directly with real sample-size denominators:
 ## 5. Frontend Production Build Verification
 
 ```powershell
-cd "C:\Users\VISWAK K S\Desktop\live-security-guard\frontend"
+cd "C:\Users\VIGNESH MADASAMY\Desktop\live-security-guard\frontend"
 npm run build
 ```
 
