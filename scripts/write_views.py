@@ -1,6 +1,6 @@
 import os
 
-PAGES_DIR = r"C:\Users\VISWAK K S\Desktop\live-security-guard\frontend\src\pages"
+PAGES_DIR = r"C:\Users\VIGNESH MADASAMY\Desktop\live-security-guard\frontend\src\pages"
 os.makedirs(PAGES_DIR, exist_ok=True)
 
 # 1. AttackGraphView.tsx (Section H)

@@ -7,7 +7,7 @@ import urllib.request
 import uvicorn
 
 # Add backend to path
-sys.path.insert(0, r"C:\Users\VISWAK K S\Desktop\live-security-guard\backend")
+sys.path.insert(0, r"C:\Users\VIGNESH MADASAMY\Desktop\live-security-guard\backend")
 from app.main import app
 
 def run_server():

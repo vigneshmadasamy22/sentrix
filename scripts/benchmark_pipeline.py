@@ -5,7 +5,7 @@ warm 20-rep plain chat, and Scenarios A-J (simple chat, multi-turn, authorized t
 malicious injection, denied action, and longer-history turns).
 
 Usage:
-    cd C:\\Users\\VISWAK K S\\Desktop\\live-security-guard\\backend
+    cd C:\\Users\\VIGNESH MADASAMY\\Desktop\\live-security-guard\\backend
     ..\\.venv\\Scripts\\python.exe ..\\scripts\\benchmark_pipeline.py --label baseline
 """
 import argparse
