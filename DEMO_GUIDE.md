@@ -6,7 +6,7 @@
 1. Ensure Ollama is running (`ollama run gemma4:latest` or Ollama desktop service) and `http://127.0.0.1:11434` is reachable.
 2. Start backend (which serves the built glassmorphism frontend at `http://127.0.0.1:8000`):
    ```powershell
-   cd "C:\Users\VISWAK K S\Desktop\live-security-guard\backend"
+   cd "C:\Users\VIGNESH MADASAMY\Desktop\live-security-guard\backend"
    ..\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
    ```
 3. Open **http://127.0.0.1:8000**. Confirm header shows **System Online** and Task Contract `task_support_ord1024` is selected.

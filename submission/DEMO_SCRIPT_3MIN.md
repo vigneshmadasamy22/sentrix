@@ -86,7 +86,7 @@
 ## Backup CLI Commands (If Demonstrating Without Browser)
 If the judges prefer an automated terminal run:
 ```powershell
-cd "C:\Users\VISWAK K S\Desktop\live-security-guard"
+cd "C:\Users\VIGNESH MADASAMY\Desktop\live-security-guard"
 .\.venv\Scripts\python.exe agent-demo\assistant_runner.py
 ```
 This runs the exact same 7 scenes with colorized terminal output and returns exit code 0.

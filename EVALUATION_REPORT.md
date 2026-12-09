@@ -11,7 +11,7 @@
 
 Reproducible command:
 ```powershell
-cd "C:\Users\VISWAK K S\Desktop\live-security-guard\backend"
+cd "C:\Users\VIGNESH MADASAMY\Desktop\live-security-guard\backend"
 ..\.venv\Scripts\python.exe ..\scripts\run_scientific_eval.py
 ```
 

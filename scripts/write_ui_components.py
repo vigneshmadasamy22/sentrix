@@ -1,6 +1,6 @@
 import os
 
-BASE_DIR = r"C:\Users\VISWAK K S\Desktop\live-security-guard\frontend\src\components\ui"
+BASE_DIR = r"C:\Users\VIGNESH MADASAMY\Desktop\live-security-guard\frontend\src\components\ui"
 os.makedirs(BASE_DIR, exist_ok=True)
 
 # 1. GlassPanel.tsx
