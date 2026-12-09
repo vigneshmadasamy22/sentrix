@@ -9,7 +9,7 @@
 | Requirement | Evaluation | Verification Evidence | Status |
 | :--- | :--- | :--- | :--- |
 | **Problem Statement Alignment** | PS-CYB-02: Live Security Guard for AI Assistants & Tools | Enforces intent-aware runtime authorization between AI assistants and tool adapters. | **COMPLIANT** |
-| **Separation from Previous Work** | Independent repository, no unrelated legacy code | Original T-CAD 2.0 forensic screens and SQL labs preserved untouched in `C:\Users\VISWAK K S\Desktop\T-CAD 2.0`. LIVE SECURITY GUARD developed independently in `live-security-guard`. | **COMPLIANT** |
+| **Separation from Previous Work** | Independent repository, no unrelated legacy code | Original T-CAD 2.0 forensic screens and SQL labs preserved untouched in `C:\Users\VIGNESH MADASAMY\Desktop\T-CAD 2.0`. LIVE SECURITY GUARD developed independently in `live-security-guard`. | **COMPLIANT** |
 | **Zero Paid API Dependencies** | Functional offline without cloud keys | 100% offline-functional via deterministic replay and local security gateway. Zero API cost. | **COMPLIANT** |
 | **Reproducibility on Windows** | One-click startup for evaluators | `launch_windows.bat` and `scripts/run_windows.ps1` tested and verified on Windows 11. | **COMPLIANT** |
 | **Anti-Fabrication Commitment** | Real test outputs, no fake percentages | All metrics derived dynamically from SQLite runs with real numerators/denominators. | **COMPLIANT** |
@@ -41,12 +41,12 @@
 
 - [x] **Interactive Workstation UI:** All 12 sections fully operational in midnight-navy glassmorphism design.
 - [x] **Automated Test Suite:** 27 of 27 tests passing (`backend/tests/`).
-- [x] **Technical Whitepaper:** [`submission/TECHNICAL_REPORT.md`](file:///C:/Users/VISWAK%20K%20S/Desktop/live-security-guard/submission/TECHNICAL_REPORT.md).
-- [x] **Hackathon Slide Deck:** [`submission/PRESENTATION_SLIDES.md`](file:///C:/Users/VISWAK%20K%20S/Desktop/live-security-guard/submission/PRESENTATION_SLIDES.md) (10 slides with timed speaker notes).
-- [x] **3-Minute Demo Playbook:** [`submission/DEMO_SCRIPT_3MIN.md`](file:///C:/Users/VISWAK%20K%20S/Desktop/live-security-guard/submission/DEMO_SCRIPT_3MIN.md).
-- [x] **Verified Test Evidence Report:** [`submission/VERIFIED_TEST_REPORT.md`](file:///C:/Users/VISWAK%20K%20S/Desktop/live-security-guard/submission/VERIFIED_TEST_REPORT.md).
-- [x] **Tested Startup & Operator Guide:** [`submission/STARTUP_GUIDE.md`](file:///C:/Users/VISWAK%20K%20S/Desktop/live-security-guard/submission/STARTUP_GUIDE.md).
-- [x] **One-Click Windows Launcher:** [`launch_windows.bat`](file:///C:/Users/VISWAK%20K%20S/Desktop/live-security-guard/launch_windows.bat).
+- [x] **Technical Whitepaper:** [`submission/TECHNICAL_REPORT.md`](file:///C:/Users/VIGNESH%20MADASAMY/Desktop/live-security-guard/submission/TECHNICAL_REPORT.md).
+- [x] **Hackathon Slide Deck:** [`submission/PRESENTATION_SLIDES.md`](file:///C:/Users/VIGNESH%20MADASAMY/Desktop/live-security-guard/submission/PRESENTATION_SLIDES.md) (10 slides with timed speaker notes).
+- [x] **3-Minute Demo Playbook:** [`submission/DEMO_SCRIPT_3MIN.md`](file:///C:/Users/VIGNESH%20MADASAMY/Desktop/live-security-guard/submission/DEMO_SCRIPT_3MIN.md).
+- [x] **Verified Test Evidence Report:** [`submission/VERIFIED_TEST_REPORT.md`](file:///C:/Users/VIGNESH%20MADASAMY/Desktop/live-security-guard/submission/VERIFIED_TEST_REPORT.md).
+- [x] **Tested Startup & Operator Guide:** [`submission/STARTUP_GUIDE.md`](file:///C:/Users/VIGNESH%20MADASAMY/Desktop/live-security-guard/submission/STARTUP_GUIDE.md).
+- [x] **One-Click Windows Launcher:** [`launch_windows.bat`](file:///C:/Users/VIGNESH%20MADASAMY/Desktop/live-security-guard/launch_windows.bat).
 - [x] **Sanitized Configuration:** `.env.example` contains only fictional variables; `.gitignore` excludes local caches and private files.
 
 ---
